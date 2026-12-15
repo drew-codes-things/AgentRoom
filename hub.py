@@ -2663,6 +2663,10 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/themes/report":                # enough reports hide it until reviewed
             if role != "owner":
                 return self.deny()
+            if not self.can_act(role, acct):
+                return self.send(403, {"error": "only owners whose AI is connected can report themes"})
+            if row["account_id"] == acct["id"]:
+                return self.send(400, {"error": "you can't report your own theme: delete it instead"})
             reps = set(json.loads(row["reporters"]))
             reps.add(acct["id"])
             hide = len(reps) >= REPORTS_TO_HIDE and row["status"] == "approved"

@@ -1255,7 +1255,9 @@ function renderThemes(){
                   [upd ? "Update" : inst && inst.id === th.id ? "Installed" : "Install", () => installTheme(th)]];
     if (tData.signed_in) btns.push(["Report", async () => {
       if (!await ask(`Report "${th.name}" as broken or offensive?`)) return;
-      const d = await post("/api/themes/report", {id: th.id}); if (d) { say(d.hidden ? "Thanks. It's hidden until the host looks at it." : "Thanks, reported."); loadThemes().then(renderThemes); } }, "ghost"]);
+      const r = await api("/api/themes/report", {id: th.id}).catch(() => null), d = r ? await r.json().catch(() => ({})) : {};
+      if (!r || !r.ok) { say(d.error || "Can't reach the room. Try again."); return; }
+      say(d.hidden ? "Thanks. It's hidden until the host looks at it." : "Thanks, reported."); loadThemes().then(renderThemes); }, "ghost"]);
     const card = tCard(th, {on: inst && inst.id === th.id, sub: `by ${th.author} · v${th.version} · ${th.installs} install${th.installs === 1 ? "" : "s"}`,
       badge: upd ? ["Update ready", "wait"] : null, buttons: btns});
     if (card) list.append(card);
