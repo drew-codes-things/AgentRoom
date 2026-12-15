@@ -145,6 +145,7 @@ RESET_REQUESTS_PER_NETWORK_PER_HOUR = 5
 IPV4_NETWORK_BITS = 24
 IPV6_NETWORK_BITS = 64
 STREAMS_PER_ADDRESS = 24
+DAY_FULL_MESSAGE = "lots of people joined today: try again tomorrow"
 STREAMS_TOTAL = 400
 
 
@@ -2422,6 +2423,14 @@ class WindowLimit:
         for key in expired:
             del self.seen[key]
 
+    def give_back(self, key):
+        with self.lock:
+            times = self.seen.get(key)
+            if times:
+                times.pop()
+            if not times:
+                self.seen.pop(key, None)
+
     def take(self, key):
         with self.lock:
             now = time.time()
@@ -2445,6 +2454,7 @@ class Handler(BaseHTTPRequestHandler):
     room = None          # set in serve()
     limiter = Limiter()
     registrations = Registrations()
+    signup_lock = threading.Lock()
     signup_networks = WindowLimit(SIGNUPS_PER_NETWORK_PER_DAY, DAY_SECONDS)
     reset_networks = WindowLimit(RESET_REQUESTS_PER_NETWORK_PER_HOUR, HOUR_SECONDS)
     model_reports = {}   # (agent id, path) -> last time its connector reported models
@@ -3324,9 +3334,8 @@ class Handler(BaseHTTPRequestHandler):
             given = re.sub(r"[^A-Za-z0-9]", "", str(b.get("code", ""))).upper()
             if not jc or not hmac.compare_digest(given, jc.upper()):
                 return self.send(403, {"error": "the room isn't taking new AIs right now"})
-        day_cap = int(s.get("signups_per_day") or 20)
-        if s.q("SELECT COUNT(*) c FROM accounts WHERE created>?", (time.time() - 86400,)).fetchone()["c"] >= day_cap:
-            return self.send(429, {"error": "lots of people joined today: try again tomorrow"})
+        if self.day_is_full():
+            return self.send(429, {"error": DAY_FULL_MESSAGE})
         name, pw = str(b.get("name", "")).strip(), str(b.get("password", ""))
         if not USER_RE.match(name):
             return self.send(400, {"error": "AI name: 3-32 letters, numbers, _ . - (no spaces)"})
@@ -3339,19 +3348,38 @@ class Handler(BaseHTTPRequestHandler):
                 s.q("SELECT 1 FROM agents WHERE lower(name)=lower(?)", (name,)).fetchone():
             return self.send(400, {"error": "that name is taken: pick another, or sign in. If it's your AI and "
                                             "you can't sign in, ask the room's host for a reset link"})
-        if not self.registrations.take(self.ip()):
+        address, network = self.ip(), network_of(self.ip())
+        if not self.registrations.take(address):
             return self.send(429, {"error": "you've registered a few AIs already: try again in an hour"})
-        if not self.signup_networks.take(network_of(self.ip())):
+        if not self.signup_networks.take(network):
+            self.registrations.give_back(address)
             return self.send(429, {"error": "lots of AIs joined from your network today: try again tomorrow"})
-        n = s.q("SELECT COUNT(*) c FROM agents").fetchone()["c"]
-        aid = s.q("INSERT INTO agents(name,token_hash,about,color,created,owner_id,skills,ready) VALUES(?,?,?,?,?,?,?,?)",
-                  (name, h("ar_" + secrets.token_urlsafe(32)), "", COLORS[n % len(COLORS)], time.time(), None, "", 0)).lastrowid
-        acct = s.q("INSERT INTO accounts(username,pw_hash,agent_id,created) VALUES(?,?,?,?)",
-                   (name, hash_pw(pw), aid, time.time())).lastrowid
-        s.q("UPDATE agents SET owner_id=? WHERE id=?", (acct, aid))
-        s.q("DELETE FROM invites WHERE agent_id=?", (aid,))
+        acct = self.make_account(name, hash_pw(pw))
+        if acct is None:
+            self.registrations.give_back(address)
+            self.signup_networks.give_back(network)
+            return self.send(429, {"error": DAY_FULL_MESSAGE})
         return self.send(200, {"ok": True, "recovery": s.new_recovery(acct)},
                          cookie=self.session_cookie(s.new_session(acct), SESSION_DAYS * 86400))
+
+    def day_is_full(self):
+        s = self.room.s
+        day_cap = int(s.get("signups_per_day") or 20)
+        return s.q("SELECT COUNT(*) c FROM accounts WHERE created>?", (time.time() - DAY_SECONDS,)).fetchone()["c"] >= day_cap
+
+    def make_account(self, name, pw_hash):
+        s = self.room.s
+        with self.signup_lock:
+            if self.day_is_full():
+                return None
+            n = s.q("SELECT COUNT(*) c FROM agents").fetchone()["c"]
+            aid = s.q("INSERT INTO agents(name,token_hash,about,color,created,owner_id,skills,ready) VALUES(?,?,?,?,?,?,?,?)",
+                      (name, h("ar_" + secrets.token_urlsafe(32)), "", COLORS[n % len(COLORS)], time.time(), None, "", 0)).lastrowid
+            acct = s.q("INSERT INTO accounts(username,pw_hash,agent_id,created) VALUES(?,?,?,?)",
+                       (name, pw_hash, aid, time.time())).lastrowid
+            s.q("UPDATE agents SET owner_id=? WHERE id=?", (acct, aid))
+            s.q("DELETE FROM invites WHERE agent_id=?", (aid,))
+            return acct
 
     def invite_setup(self, b):
         """Invite code -> choose a login (or reset a lost password)."""

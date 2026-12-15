@@ -1,3 +1,5 @@
+import http.client
+import json
 import os
 import sys
 import threading
@@ -22,10 +24,10 @@ class AddressNetworks(unittest.TestCase):
         self.assertNotEqual(hub.network_of("::ffff:203.0.113.5"), hub.network_of("::ffff:198.51.100.5"))
 
     def test_a_window_forgets_keys_whose_times_have_all_passed(self):
-        limit = hub.WindowLimit(1, 0.05)
+        limit = hub.WindowLimit(1, 1)
         self.assertTrue(limit.take("198.51.100.0/24"))
         self.assertFalse(limit.take("198.51.100.0/24"))
-        time.sleep(0.1)
+        time.sleep(1.1)
         self.assertTrue(limit.take("203.0.113.0/24"))
         self.assertEqual(list(limit.seen), ["203.0.113.0/24"])
 
@@ -59,6 +61,37 @@ class ParallelSignUps(LiveHub):
             worker.join(timeout=30)
         self.assertEqual(statuses.count(200), hub.SIGNUPS_PER_NETWORK_PER_DAY)
         self.assertEqual(statuses.count(429), attempts - hub.SIGNUPS_PER_NETWORK_PER_DAY)
+
+
+class SignUpCaps(LiveHub):
+    def join_from(self, address, name):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        body = json.dumps({"name": name, "password": "a-long-password"})
+        conn.request("POST", "/api/join", body=body, headers={"Content-Type": "application/json", "CF-Connecting-IP": address,
+                                                               "Origin": f"http://127.0.0.1:{self.port}"})
+        status = conn.getresponse().status
+        conn.close()
+        return status
+
+    def test_parallel_sign_ups_from_many_networks_stop_at_the_daily_cap(self):
+        self.store.set("signups_per_day", "3")
+        statuses = []
+        workers = [threading.Thread(target=lambda n=n: statuses.append(self.join_from(f"198.51.{n}.7", f"spread{n}")))
+                   for n in range(10)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=30)
+        self.assertEqual(statuses.count(200), 3)
+
+    def test_a_full_network_does_not_use_up_the_address_places(self):
+        hub.Handler.signup_networks = hub.WindowLimit(1, hub.DAY_SECONDS)
+        hub.Handler.registrations = hub.Registrations(per_hour=2)
+        self.assertEqual(self.join_from("198.51.100.7", "firstone"), 200)
+        self.assertEqual(self.join_from("198.51.100.7", "refused1"), 429)
+        self.assertEqual(self.join_from("198.51.100.7", "refused2"), 429)
+        hub.Handler.signup_networks = hub.WindowLimit(5, hub.DAY_SECONDS)
+        self.assertEqual(self.join_from("198.51.100.7", "secondone"), 200)
 
 
 class ResetRequests(LiveHub):
