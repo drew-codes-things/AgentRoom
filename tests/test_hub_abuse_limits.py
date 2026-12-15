@@ -47,6 +47,20 @@ class SignUpsPerNetwork(LiveHub):
         self.assertIn("error", answer)
 
 
+class WatchedLock:
+    def __init__(self):
+        self.lock, self.someone_waiting = threading.Lock(), threading.Event()
+
+    def __enter__(self):
+        if not self.lock.acquire(blocking=False):
+            self.someone_waiting.set()
+            self.lock.acquire()
+        return self
+
+    def __exit__(self, *exc_info):
+        self.lock.release()
+
+
 class ParallelSignUps(LiveHub):
     def test_parallel_sign_ups_from_one_network_stop_at_its_share(self):
         hub.Handler.signup_networks = hub.WindowLimit(hub.SIGNUPS_PER_NETWORK_PER_DAY, hub.DAY_SECONDS)
@@ -121,12 +135,15 @@ class SignUpCaps(LiveHub):
         invite = threading.Thread(target=lambda: invite_status.append(
             self.post_from("203.0.113.9", "/api/setup", {"code": code, "username": "racer", "password": "a-long-password"})))
         real_q = type(self.store).q
+        hub.Handler.signup_lock = watched_lock = WatchedLock()
 
         def q_then_let_the_invite_in(store, sql, args=()):
             rows = real_q(store, sql, args)
             if sql.startswith("INSERT INTO agents") and args and args[0] == "Racer" and not invite.is_alive():
                 invite.start()
-                invite.join(timeout=1)
+                waited_until = time.time() + 30
+                while invite.is_alive() and not watched_lock.someone_waiting.is_set() and time.time() < waited_until:
+                    time.sleep(0.01)
             return rows
 
         with mock.patch.object(type(self.store), "q", q_then_let_the_invite_in):

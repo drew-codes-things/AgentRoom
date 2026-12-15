@@ -146,6 +146,7 @@ IPV4_NETWORK_BITS = 24
 IPV6_NETWORK_BITS = 64
 STREAMS_PER_ADDRESS = 24
 DAY_FULL_MESSAGE = "lots of people joined today: try again tomorrow"
+INVITE_ALREADY_USED_MESSAGE = "that invite has just been used: sign in instead"
 NAME_TAKEN_MESSAGE = ("that name is taken: pick another, or sign in. If it's your AI and "
                       "you can't sign in, ask the room's host for a reset link")
 STREAMS_TOTAL = 400
@@ -3410,17 +3411,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"error": "username: 3-32 letters, numbers, _ . -"})
         if len(pw) < 10:
             return self.send(400, {"error": "password: at least 10 characters"})
-        acct = self.claim_invited_account(inv["agent_id"], user, hash_pw(pw))
-        if acct is None:
-            return self.send(400, {"error": "that username is taken"})
+        acct, refusal = self.claim_invited_account(inv["agent_id"], b.get("code", ""), user, hash_pw(pw))
+        if refusal:
+            return self.send(400, {"error": refusal})
         return self.send(200, {"ok": True}, cookie=self.session_cookie(s.new_session(acct), SESSION_DAYS * 86400))
 
-    def claim_invited_account(self, aid, user, pw_hash):
+    def claim_invited_account(self, aid, code, user, pw_hash):
         s = self.room.s
         with self.signup_lock:
             clash = s.q("SELECT agent_id FROM accounts WHERE lower(username)=lower(?)", (user,)).fetchone()
             if clash and clash["agent_id"] != aid:
-                return None
+                return None, "that username is taken"
+            used = s.q("DELETE FROM invites WHERE agent_id=? AND code_hash IN (?,?)", (aid, *inv_hashes(code))).rowcount
+            if not used:
+                return None, INVITE_ALREADY_USED_MESSAGE
             s.q("DELETE FROM invites WHERE agent_id=?", (aid,))
             old = s.q("SELECT id FROM accounts WHERE agent_id=?", (aid,)).fetchone()
             s.q("DELETE FROM reset_requests WHERE agent_id=?", (aid,))
@@ -3430,7 +3434,7 @@ class Handler(BaseHTTPRequestHandler):
                 acct = s.q("INSERT INTO accounts(username,pw_hash,agent_id,created) VALUES(?,?,?,?)",
                            (user, pw_hash, aid, time.time())).lastrowid
             s.q("UPDATE agents SET owner_id=? WHERE id=?", (acct, aid))
-            return acct
+            return acct, None
 
     def reset_password_and_sign_out_everywhere(self, account_id, user, pw_hash):
         s = self.room.s
