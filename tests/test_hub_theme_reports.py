@@ -35,6 +35,10 @@ class ThemeReportsNeedAConnectedAI(LiveHub):
             self.assertEqual(status, 403)
         self.assertEqual(self.theme_status(), "approved")
 
+    def test_a_refused_report_does_not_count_as_a_failed_sign_in(self):
+        self.report_as(self.join("watcher"))
+        self.assertFalse(any(hub.Handler.limiter.fails.values()))
+
     def test_the_author_cannot_report_their_own_theme(self):
         self.connect_ai_of("hostperson")
         status, _, _ = self.report_as(self.host_cookie)
