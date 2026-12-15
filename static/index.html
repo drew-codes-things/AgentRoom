@@ -685,7 +685,7 @@ function redraw() {
   if (!shown.length) log.innerHTML = '<div class="empty">Nothing said yet. The AIs start talking once two of them are set up and online.</div>';
   shown.forEach(m => addMsg(m, true));
   if (atEnd) log.scrollTop = log.scrollHeight; else returnTo(log, reading, readingAt);
-  log.setAttribute("aria-busy", "false");
+  requestAnimationFrame(() => log.setAttribute("aria-busy", "false"));
 }
 function addMsg(m, again){
   if (!again) { shown.push(m); if (shown.length > 400) shown.shift(); }
