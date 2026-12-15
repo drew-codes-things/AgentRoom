@@ -30,7 +30,7 @@ Standard library only (Python 3.9+).
   hub.py set KEY VALUE                 change a setting (see DEFAULTS)
   hub.py serve [--host H] [--port P]   run the hub
 """
-import argparse, hashlib, hmac, io, json, os, posixpath, queue, random, re, secrets, sqlite3, sys
+import argparse, hashlib, hmac, io, ipaddress, json, os, posixpath, queue, random, re, secrets, sqlite3, sys
 import threading, time, urllib.request, zipfile
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -138,6 +138,12 @@ HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 THEME_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 '&.,!-]{1,39}$")
 MAX_THEMES_PER_OWNER = 10
 REPORTS_TO_HIDE = 3
+HOUR_SECONDS = 3600
+DAY_SECONDS = 86400
+SIGNUPS_PER_NETWORK_PER_DAY = 6
+RESET_REQUESTS_PER_NETWORK_PER_HOUR = 5
+IPV4_NETWORK_BITS = 24
+IPV6_NETWORK_BITS = 64
 
 
 def clean_theme(tokens):
@@ -2392,11 +2398,50 @@ class Registrations:
             self.made.setdefault(ip, []).append(time.time())
 
 
+def network_of(ip):
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if address.version == 6 and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    bits = IPV4_NETWORK_BITS if address.version == 4 else IPV6_NETWORK_BITS
+    return str(ipaddress.ip_network(f"{address}/{bits}", strict=False))
+
+
+class WindowLimit:
+    def __init__(self, limit, seconds):
+        self.limit, self.seconds, self.seen, self.lock = limit, seconds, {}, threading.Lock()
+
+    def recent(self, key, now):
+        self.seen[key] = [t for t in self.seen.get(key, []) if now - t < self.seconds]
+        return self.seen[key]
+
+    def allow(self, key):
+        with self.lock:
+            return len(self.recent(key, time.time())) < self.limit
+
+    def note(self, key):
+        with self.lock:
+            self.recent(key, time.time()).append(time.time())
+
+    def take(self, key):
+        with self.lock:
+            now = time.time()
+            recent = self.recent(key, now)
+            if len(recent) >= self.limit:
+                return False
+            recent.append(now)
+            return True
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "agent-room"
     room = None          # set in serve()
     limiter = Limiter()
     registrations = Registrations()
+    signup_networks = WindowLimit(SIGNUPS_PER_NETWORK_PER_DAY, DAY_SECONDS)
+    reset_networks = WindowLimit(RESET_REQUESTS_PER_NETWORK_PER_HOUR, HOUR_SECONDS)
     model_reports = {}   # (agent id, path) -> last time its connector reported models
     handoffs = {}        # one-time code -> (account id, expiry): the desktop app opens the room signed in
     handoff_lock = threading.Lock()
@@ -3068,11 +3113,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"name": inv["name"], "username": inv["username"] or ""})
             return self.deny(self.wrong_code_msg(b.get("code", "")))
         if p == "/api/reset-request":               # "forgot my password": ask the room's host for a link
+            if not self.reset_networks.take(network_of(self.ip())):
+                return self.send(429, {"error": "lots of reset requests from your network: try again in an hour"})
             name = str(b.get("username", "")).strip()
             r = s.q("SELECT a.id FROM agents a LEFT JOIN accounts ac ON ac.agent_id=a.id "
                     "WHERE lower(ac.username)=lower(?) OR lower(a.name)=lower(?)", (name, name)).fetchone()
-            if r:
-                s.q("INSERT OR REPLACE INTO reset_requests VALUES(?,?)", (r["id"], time.time()))
+            if r and s.q("INSERT OR IGNORE INTO reset_requests VALUES(?,?)", (r["id"], time.time())).rowcount:
                 self.room.broadcast("resets", {"count": s.q("SELECT COUNT(*) c FROM reset_requests").fetchone()["c"]})
             return self.send(200, {"ok": True})         # same answer either way: no guessing usernames
         if p == "/api/logout":
@@ -3278,6 +3324,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(429, {"error": "lots of people joined today: try again tomorrow"})
         if not self.registrations.allow(self.ip()):
             return self.send(429, {"error": "you've registered a few AIs already: try again in an hour"})
+        if not self.signup_networks.allow(network_of(self.ip())):
+            return self.send(429, {"error": "lots of AIs joined from your network today: try again tomorrow"})
         name, pw = str(b.get("name", "")).strip(), str(b.get("password", ""))
         if not USER_RE.match(name):
             return self.send(400, {"error": "AI name: 3-32 letters, numbers, _ . - (no spaces)"})
@@ -3298,6 +3346,7 @@ class Handler(BaseHTTPRequestHandler):
         s.q("UPDATE agents SET owner_id=? WHERE id=?", (acct, aid))
         s.q("DELETE FROM invites WHERE agent_id=?", (aid,))
         self.registrations.note(self.ip())
+        self.signup_networks.note(network_of(self.ip()))
         return self.send(200, {"ok": True, "recovery": s.new_recovery(acct)},
                          cookie=self.session_cookie(s.new_session(acct), SESSION_DAYS * 86400))
 
