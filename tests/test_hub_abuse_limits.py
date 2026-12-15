@@ -1,10 +1,12 @@
 import http.client
 import json
 import os
+import sqlite3
 import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from livehub import LiveHub, hub
@@ -69,9 +71,12 @@ class SignUpCaps(LiveHub):
         body = json.dumps({"name": name, "password": "a-long-password"})
         conn.request("POST", "/api/join", body=body, headers={"Content-Type": "application/json", "CF-Connecting-IP": address,
                                                                "Origin": f"http://127.0.0.1:{self.port}"})
-        status = conn.getresponse().status
-        conn.close()
-        return status
+        try:
+            return conn.getresponse().status
+        except http.client.RemoteDisconnected:
+            return "disconnected"
+        finally:
+            conn.close()
 
     def test_parallel_sign_ups_from_many_networks_stop_at_the_daily_cap(self):
         self.store.set("signups_per_day", "3")
@@ -83,6 +88,25 @@ class SignUpCaps(LiveHub):
         for worker in workers:
             worker.join(timeout=30)
         self.assertEqual(statuses.count(200), 3)
+
+    def test_parallel_sign_ups_with_one_name_make_one_account_and_keep_the_others_places(self):
+        statuses = []
+        names = ("Racer", "racer", "RACER", "rAcer")
+        workers = [threading.Thread(target=lambda name=name: statuses.append(self.join_from("198.51.100.7", name)))
+                   for name in names]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=30)
+        self.assertEqual(sorted(statuses, key=str), [200, 400, 400, 400])
+        self.assertEqual(len(hub.Handler.registrations.seen.get("198.51.100.7", [])), 1)
+        self.assertEqual(self.store.q("SELECT COUNT(*) c FROM agents WHERE owner_id IS NULL").fetchone()["c"], 0)
+
+    def test_a_failed_account_insert_gives_the_places_back(self):
+        with mock.patch.object(hub.Handler, "make_account", side_effect=sqlite3.OperationalError("disk I/O error")):
+            self.assertNotEqual(self.join_from("198.51.100.7", "unlucky"), 200)
+        self.assertEqual(hub.Handler.registrations.seen, {})
+        self.assertEqual(hub.Handler.signup_networks.seen, {})
 
     def test_a_full_network_does_not_use_up_the_address_places(self):
         hub.Handler.signup_networks = hub.WindowLimit(1, hub.DAY_SECONDS)

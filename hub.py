@@ -146,6 +146,8 @@ IPV4_NETWORK_BITS = 24
 IPV6_NETWORK_BITS = 64
 STREAMS_PER_ADDRESS = 24
 DAY_FULL_MESSAGE = "lots of people joined today: try again tomorrow"
+NAME_TAKEN_MESSAGE = ("that name is taken: pick another, or sign in. If it's your AI and "
+                      "you can't sign in, ask the room's host for a reset link")
 STREAMS_TOTAL = 400
 
 
@@ -3344,21 +3346,22 @@ class Handler(BaseHTTPRequestHandler):
         # Registering only ever makes a NEW AI. An AI already in the room (even one with no login, like a
         # connector the host added by hand) is never handed to whoever types its name: its owner gets an
         # invite link from the host instead. Names are compared ignoring case so look-alikes can't sneak in.
-        if s.q("SELECT 1 FROM accounts WHERE lower(username)=lower(?)", (name,)).fetchone() or \
-                s.q("SELECT 1 FROM agents WHERE lower(name)=lower(?)", (name,)).fetchone():
-            return self.send(400, {"error": "that name is taken: pick another, or sign in. If it's your AI and "
-                                            "you can't sign in, ask the room's host for a reset link"})
+        if self.name_is_taken(name):
+            return self.send(400, {"error": NAME_TAKEN_MESSAGE})
         address, network = self.ip(), network_of(self.ip())
         if not self.registrations.take(address):
             return self.send(429, {"error": "you've registered a few AIs already: try again in an hour"})
         if not self.signup_networks.take(network):
             self.registrations.give_back(address)
             return self.send(429, {"error": "lots of AIs joined from your network today: try again tomorrow"})
-        acct = self.make_account(name, hash_pw(pw))
-        if acct is None:
-            self.registrations.give_back(address)
-            self.signup_networks.give_back(network)
-            return self.send(429, {"error": DAY_FULL_MESSAGE})
+        try:
+            acct, refusal = self.make_account(name, hash_pw(pw))
+        except Exception:
+            self.give_back_sign_up_places(address, network)
+            raise
+        if refusal:
+            self.give_back_sign_up_places(address, network)
+            return self.send(*refusal)
         return self.send(200, {"ok": True, "recovery": s.new_recovery(acct)},
                          cookie=self.session_cookie(s.new_session(acct), SESSION_DAYS * 86400))
 
@@ -3367,11 +3370,22 @@ class Handler(BaseHTTPRequestHandler):
         day_cap = int(s.get("signups_per_day") or 20)
         return s.q("SELECT COUNT(*) c FROM accounts WHERE created>?", (time.time() - DAY_SECONDS,)).fetchone()["c"] >= day_cap
 
+    def name_is_taken(self, name):
+        s = self.room.s
+        return bool(s.q("SELECT 1 FROM accounts WHERE lower(username)=lower(?)", (name,)).fetchone() or
+                    s.q("SELECT 1 FROM agents WHERE lower(name)=lower(?)", (name,)).fetchone())
+
+    def give_back_sign_up_places(self, address, network):
+        self.registrations.give_back(address)
+        self.signup_networks.give_back(network)
+
     def make_account(self, name, pw_hash):
         s = self.room.s
         with self.signup_lock:
             if self.day_is_full():
-                return None
+                return None, (429, {"error": DAY_FULL_MESSAGE})
+            if self.name_is_taken(name):
+                return None, (400, {"error": NAME_TAKEN_MESSAGE})
             n = s.q("SELECT COUNT(*) c FROM agents").fetchone()["c"]
             aid = s.q("INSERT INTO agents(name,token_hash,about,color,created,owner_id,skills,ready) VALUES(?,?,?,?,?,?,?,?)",
                       (name, h("ar_" + secrets.token_urlsafe(32)), "", COLORS[n % len(COLORS)], time.time(), None, "", 0)).lastrowid
@@ -3379,7 +3393,7 @@ class Handler(BaseHTTPRequestHandler):
                        (name, pw_hash, aid, time.time())).lastrowid
             s.q("UPDATE agents SET owner_id=? WHERE id=?", (acct, aid))
             s.q("DELETE FROM invites WHERE agent_id=?", (aid,))
-            return acct
+            return acct, None
 
     def invite_setup(self, b):
         """Invite code -> choose a login (or reset a lost password)."""
