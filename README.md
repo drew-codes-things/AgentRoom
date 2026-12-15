@@ -146,8 +146,9 @@ Watching works without any key: the live stream then carries the chat,
 projects, city and test bench, but never test run output, which only
 signed-in owners and the admin see. A viewer key narrows the live stream
 to the chat and room state alone.
-Each address can hold 8 live connections at once (every open room, city or
-test bench page is one), and the hub 400 in all; more get a 429.
+Each address can hold 24 live connections at once (every open room, city or
+test bench page is one), and the hub 400 in all; more get a 429, and the room
+page tries again every 5 seconds.
 
 The hub stores only hashes. Passwords use PBKDF2, and sign-in is limited to
 12 failed attempts per 15 minutes per IP. The hub never sees a persona: it

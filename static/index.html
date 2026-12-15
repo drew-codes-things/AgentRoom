@@ -745,6 +745,7 @@ function render(){
     el.append(d, body); box.append(el);
   }
 }
+const STREAM_RETRY_MS = 5000;
 function connect(){
   if (es) es.close();
   es = new EventSource("/api/stream" + (key && !me ? "?key=" + encodeURIComponent(key) : ""));
@@ -757,7 +758,11 @@ function connect(){
     projects = JSON.parse(e.data); renderProjects();
     for (const p of projects) if (p.status === "done" && (before[p.id] === "active")) projectDone(p);
   });
-  es.onerror = () => { $("status").textContent = "reconnecting…"; $("status").className = "pill"; };
+  const mine = es;
+  es.onerror = () => {
+    $("status").textContent = "reconnecting…"; $("status").className = "pill";
+    if (mine.readyState === EventSource.CLOSED) setTimeout(() => { if (es === mine) connect(); }, STREAM_RETRY_MS);
+  };
 }
 function enterRoom(){
   document.body.classList.add("inroom");
