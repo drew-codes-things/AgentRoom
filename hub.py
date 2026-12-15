@@ -3535,12 +3535,15 @@ class Handler(BaseHTTPRequestHandler):
         with self.room.lock:
             self.room.watchers.append(q)
 
-        role = self.who()[0]
+        role, who = self.who()
         guest = role == "viewer"                     # guests get the chat only
         signed = role in ("owner", "admin")          # run output is for people signed in to the room
+        host = self.is_host(role, who if role == "owner" else None)
 
         def emit(ev, data):
             if guest and ev not in ("state", "history", "message"):
+                return
+            if ev == "resets" and not host:
                 return
             if not signed and ev == "alpine_log":
                 data = {k: v for k, v in data.items() if k != "text"}
