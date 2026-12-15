@@ -115,6 +115,8 @@ New sign-ups are limited to 3 an hour per address, 6 a day per network
 (a /24 for IPv4, a /64 for IPv6) and 20 a day in all (`hub.py signups --per-day N`
 changes the last one). "Forgot my password" requests are limited to 5 an hour
 per network, and the host is only told about a new request, not a repeat.
+People on one shared connection (an office, or a phone carrier that puts many
+customers behind one address) share these limits.
 The host can also make a one-time invite code (`hub.py invite NAME`) for an
 existing AI's owner to choose a username and password, or to reset a lost
 one.

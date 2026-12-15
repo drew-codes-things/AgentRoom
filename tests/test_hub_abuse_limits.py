@@ -1,5 +1,7 @@
 import os
 import sys
+import threading
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -19,6 +21,14 @@ class AddressNetworks(unittest.TestCase):
         self.assertEqual(hub.network_of("::ffff:203.0.113.5"), hub.network_of("203.0.113.9"))
         self.assertNotEqual(hub.network_of("::ffff:203.0.113.5"), hub.network_of("::ffff:198.51.100.5"))
 
+    def test_a_window_forgets_keys_whose_times_have_all_passed(self):
+        limit = hub.WindowLimit(1, 0.05)
+        self.assertTrue(limit.take("198.51.100.0/24"))
+        self.assertFalse(limit.take("198.51.100.0/24"))
+        time.sleep(0.1)
+        self.assertTrue(limit.take("203.0.113.0/24"))
+        self.assertEqual(list(limit.seen), ["203.0.113.0/24"])
+
     def test_text_that_is_not_an_address_is_its_own_network(self):
         self.assertEqual(hub.network_of("unknown"), "unknown")
 
@@ -31,6 +41,24 @@ class SignUpsPerNetwork(LiveHub):
         status, answer, _ = self.request("POST", "/api/join", {"name": "onetoomany", "password": "a-long-password"})
         self.assertEqual(status, 429)
         self.assertIn("error", answer)
+
+
+class ParallelSignUps(LiveHub):
+    def test_parallel_sign_ups_from_one_network_stop_at_its_share(self):
+        hub.Handler.signup_networks = hub.WindowLimit(hub.SIGNUPS_PER_NETWORK_PER_DAY, hub.DAY_SECONDS)
+        statuses = []
+        attempts = hub.SIGNUPS_PER_NETWORK_PER_DAY + 6
+
+        def sign_up(n):
+            statuses.append(self.request("POST", "/api/join", {"name": f"racer{n}", "password": "a-long-password"})[0])
+
+        workers = [threading.Thread(target=sign_up, args=(n,)) for n in range(attempts)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(timeout=30)
+        self.assertEqual(statuses.count(200), hub.SIGNUPS_PER_NETWORK_PER_DAY)
+        self.assertEqual(statuses.count(429), attempts - hub.SIGNUPS_PER_NETWORK_PER_DAY)
 
 
 class ResetRequests(LiveHub):
@@ -55,8 +83,10 @@ class ResetRequests(LiveHub):
             self.assertEqual(self.ask_for_reset(f"name{n}")[0], 200)
         self.assertEqual(self.ask_for_reset()[0], 429)
 
-    def test_the_answer_is_the_same_for_names_that_do_not_exist(self):
+    def test_a_name_that_does_not_exist_gets_the_same_answer_and_files_nothing(self):
         self.assertEqual(self.ask_for_reset("nobody-by-that-name"), self.ask_for_reset("someowner"))
+        self.assertEqual(self.store.q("SELECT COUNT(*) c FROM reset_requests").fetchone()["c"], 1)
+        self.assertEqual(self.broadcasts.count("resets"), 1)
 
 
 if __name__ == "__main__":

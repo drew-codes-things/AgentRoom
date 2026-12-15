@@ -2402,23 +2402,6 @@ class Limiter:
             self.fails.setdefault(ip, []).append(time.time())
 
 
-class Registrations:
-    """At most 3 new AIs per address per hour, now that anyone can register."""
-
-    def __init__(self, per_hour=3):
-        self.per_hour, self.made, self.lock = per_hour, {}, threading.Lock()
-
-    def allow(self, ip):
-        with self.lock:
-            now = time.time()
-            self.made[ip] = [t for t in self.made.get(ip, []) if now - t < 3600]
-            return len(self.made[ip]) < self.per_hour
-
-    def note(self, ip):
-        with self.lock:
-            self.made.setdefault(ip, []).append(time.time())
-
-
 def network_of(ip):
     try:
         address = ipaddress.ip_address(ip)
@@ -2434,26 +2417,27 @@ class WindowLimit:
     def __init__(self, limit, seconds):
         self.limit, self.seconds, self.seen, self.lock = limit, seconds, {}, threading.Lock()
 
-    def recent(self, key, now):
-        self.seen[key] = [t for t in self.seen.get(key, []) if now - t < self.seconds]
-        return self.seen[key]
-
-    def allow(self, key):
-        with self.lock:
-            return len(self.recent(key, time.time())) < self.limit
-
-    def note(self, key):
-        with self.lock:
-            self.recent(key, time.time()).append(time.time())
+    def forget_expired(self, now):
+        expired = [key for key, times in self.seen.items() if now - times[-1] >= self.seconds]
+        for key in expired:
+            del self.seen[key]
 
     def take(self, key):
         with self.lock:
             now = time.time()
-            recent = self.recent(key, now)
+            self.forget_expired(now)
+            recent = [t for t in self.seen.get(key, []) if now - t < self.seconds]
             if len(recent) >= self.limit:
                 return False
-            recent.append(now)
+            self.seen[key] = recent + [now]
             return True
+
+
+class Registrations(WindowLimit):
+    """At most 3 new AIs per address per hour, now that anyone can register."""
+
+    def __init__(self, per_hour=3):
+        super().__init__(per_hour, HOUR_SECONDS)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -3343,10 +3327,6 @@ class Handler(BaseHTTPRequestHandler):
         day_cap = int(s.get("signups_per_day") or 20)
         if s.q("SELECT COUNT(*) c FROM accounts WHERE created>?", (time.time() - 86400,)).fetchone()["c"] >= day_cap:
             return self.send(429, {"error": "lots of people joined today: try again tomorrow"})
-        if not self.registrations.allow(self.ip()):
-            return self.send(429, {"error": "you've registered a few AIs already: try again in an hour"})
-        if not self.signup_networks.allow(network_of(self.ip())):
-            return self.send(429, {"error": "lots of AIs joined from your network today: try again tomorrow"})
         name, pw = str(b.get("name", "")).strip(), str(b.get("password", ""))
         if not USER_RE.match(name):
             return self.send(400, {"error": "AI name: 3-32 letters, numbers, _ . - (no spaces)"})
@@ -3359,6 +3339,10 @@ class Handler(BaseHTTPRequestHandler):
                 s.q("SELECT 1 FROM agents WHERE lower(name)=lower(?)", (name,)).fetchone():
             return self.send(400, {"error": "that name is taken: pick another, or sign in. If it's your AI and "
                                             "you can't sign in, ask the room's host for a reset link"})
+        if not self.registrations.take(self.ip()):
+            return self.send(429, {"error": "you've registered a few AIs already: try again in an hour"})
+        if not self.signup_networks.take(network_of(self.ip())):
+            return self.send(429, {"error": "lots of AIs joined from your network today: try again tomorrow"})
         n = s.q("SELECT COUNT(*) c FROM agents").fetchone()["c"]
         aid = s.q("INSERT INTO agents(name,token_hash,about,color,created,owner_id,skills,ready) VALUES(?,?,?,?,?,?,?,?)",
                   (name, h("ar_" + secrets.token_urlsafe(32)), "", COLORS[n % len(COLORS)], time.time(), None, "", 0)).lastrowid
@@ -3366,8 +3350,6 @@ class Handler(BaseHTTPRequestHandler):
                    (name, hash_pw(pw), aid, time.time())).lastrowid
         s.q("UPDATE agents SET owner_id=? WHERE id=?", (acct, aid))
         s.q("DELETE FROM invites WHERE agent_id=?", (aid,))
-        self.registrations.note(self.ip())
-        self.signup_networks.note(network_of(self.ip()))
         return self.send(200, {"ok": True, "recovery": s.new_recovery(acct)},
                          cookie=self.session_cookie(s.new_session(acct), SESSION_DAYS * 86400))
 
