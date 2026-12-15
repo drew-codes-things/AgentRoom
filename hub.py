@@ -144,6 +144,8 @@ SIGNUPS_PER_NETWORK_PER_DAY = 6
 RESET_REQUESTS_PER_NETWORK_PER_HOUR = 5
 IPV4_NETWORK_BITS = 24
 IPV6_NETWORK_BITS = 64
+STREAMS_PER_ADDRESS = 8
+STREAMS_TOTAL = 400
 
 
 def clean_theme(tokens):
@@ -949,6 +951,7 @@ class Room:
         self.turn = None             # the turn currently out
         self.reply = threading.Event()
         self.watchers = []           # Queues of SSE watchers
+        self.open_streams, self.open_streams_total = {}, 0
         self.next_turn_at = time.time() + 5
         self.passes = set()          # agents who passed since the last real message
         self.delivered = {}          # turn id -> when its AI picked it up (for the typed-reply check)
@@ -973,6 +976,24 @@ class Room:
                 self.s.set_tryout(a["id"], state="" if st == "asked" else "answered")
 
     # ---- live updates
+    def open_stream(self, address):
+        with self.lock:
+            full = self.open_streams_total >= STREAMS_TOTAL or self.open_streams.get(address, 0) >= STREAMS_PER_ADDRESS
+            if full:
+                return False
+            self.open_streams[address] = self.open_streams.get(address, 0) + 1
+            self.open_streams_total += 1
+            return True
+
+    def close_stream(self, address):
+        with self.lock:
+            left = self.open_streams.get(address, 0) - 1
+            if left > 0:
+                self.open_streams[address] = left
+            else:
+                self.open_streams.pop(address, None)
+            self.open_streams_total -= 1
+
     def broadcast(self, event, data):
         with self.lock:
             for w in list(self.watchers):
@@ -3579,6 +3600,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, {"error": "not found"})
 
     def stream(self):
+        room, address = self.room, self.ip()
+        if not room.open_stream(address):
+            return self.send(429, {"error": "too many live connections: close a tab or two and reload"})
+        try:
+            self.send_stream()
+        finally:
+            room.close_stream(address)
+
+    def send_stream(self):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
