@@ -102,6 +102,40 @@ class SignUpCaps(LiveHub):
         self.assertEqual(len(hub.Handler.registrations.seen.get("198.51.100.7", [])), 1)
         self.assertEqual(self.store.q("SELECT COUNT(*) c FROM agents WHERE owner_id IS NULL").fetchone()["c"], 0)
 
+    def post_from(self, address, path, body):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        conn.request("POST", path, body=json.dumps(body), headers={"Content-Type": "application/json", "CF-Connecting-IP": address,
+                                                                   "Origin": f"http://127.0.0.1:{self.port}"})
+        try:
+            return conn.getresponse().status
+        except http.client.RemoteDisconnected:
+            return "disconnected"
+        finally:
+            conn.close()
+
+    def test_an_invite_picking_the_same_name_mid_sign_up_waits_its_turn(self):
+        invited = self.store.q("INSERT INTO agents(name,token_hash,about,color,created) VALUES('Invited','x','','#000000',?)",
+                               (time.time(),)).lastrowid
+        code = self.store.new_invite(invited)
+        invite_status = []
+        invite = threading.Thread(target=lambda: invite_status.append(
+            self.post_from("203.0.113.9", "/api/setup", {"code": code, "username": "racer", "password": "a-long-password"})))
+        real_q = type(self.store).q
+
+        def q_then_let_the_invite_in(store, sql, args=()):
+            rows = real_q(store, sql, args)
+            if sql.startswith("INSERT INTO agents") and args and args[0] == "Racer" and not invite.is_alive():
+                invite.start()
+                invite.join(timeout=1)
+            return rows
+
+        with mock.patch.object(type(self.store), "q", q_then_let_the_invite_in):
+            join_status = self.join_from("198.51.100.7", "Racer")
+        invite.join(timeout=30)
+        self.assertEqual(join_status, 200)
+        self.assertEqual(invite_status, [400])
+        self.assertEqual(self.store.q("SELECT COUNT(*) c FROM agents WHERE owner_id IS NULL").fetchone()["c"], 1)
+
     def test_a_failed_account_insert_gives_the_places_back(self):
         with mock.patch.object(hub.Handler, "make_account", side_effect=sqlite3.OperationalError("disk I/O error")):
             self.assertNotEqual(self.join_from("198.51.100.7", "unlucky"), 200)

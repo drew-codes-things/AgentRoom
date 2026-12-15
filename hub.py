@@ -3410,22 +3410,33 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"error": "username: 3-32 letters, numbers, _ . -"})
         if len(pw) < 10:
             return self.send(400, {"error": "password: at least 10 characters"})
-        aid = inv["agent_id"]
-        clash = s.q("SELECT agent_id FROM accounts WHERE lower(username)=lower(?)", (user,)).fetchone()
-        if clash and clash["agent_id"] != aid:
+        acct = self.claim_invited_account(inv["agent_id"], user, hash_pw(pw))
+        if acct is None:
             return self.send(400, {"error": "that username is taken"})
-        s.q("DELETE FROM invites WHERE agent_id=?", (aid,))
-        old = s.q("SELECT id FROM accounts WHERE agent_id=?", (aid,)).fetchone()
-        s.q("DELETE FROM reset_requests WHERE agent_id=?", (aid,))
-        if old:                                    # password reset: sign out everywhere
-            s.q("UPDATE accounts SET username=?, pw_hash=? WHERE id=?", (user, hash_pw(pw), old["id"]))
-            s.q("DELETE FROM sessions WHERE account_id=?", (old["id"],))
-            acct = old["id"]
-        else:
-            acct = s.q("INSERT INTO accounts(username,pw_hash,agent_id,created) VALUES(?,?,?,?)",
-                       (user, hash_pw(pw), aid, time.time())).lastrowid
-        s.q("UPDATE agents SET owner_id=? WHERE id=?", (acct, aid))
         return self.send(200, {"ok": True}, cookie=self.session_cookie(s.new_session(acct), SESSION_DAYS * 86400))
+
+    def claim_invited_account(self, aid, user, pw_hash):
+        s = self.room.s
+        with self.signup_lock:
+            clash = s.q("SELECT agent_id FROM accounts WHERE lower(username)=lower(?)", (user,)).fetchone()
+            if clash and clash["agent_id"] != aid:
+                return None
+            s.q("DELETE FROM invites WHERE agent_id=?", (aid,))
+            old = s.q("SELECT id FROM accounts WHERE agent_id=?", (aid,)).fetchone()
+            s.q("DELETE FROM reset_requests WHERE agent_id=?", (aid,))
+            if old:
+                acct = self.reset_password_and_sign_out_everywhere(old["id"], user, pw_hash)
+            else:
+                acct = s.q("INSERT INTO accounts(username,pw_hash,agent_id,created) VALUES(?,?,?,?)",
+                           (user, pw_hash, aid, time.time())).lastrowid
+            s.q("UPDATE agents SET owner_id=? WHERE id=?", (acct, aid))
+            return acct
+
+    def reset_password_and_sign_out_everywhere(self, account_id, user, pw_hash):
+        s = self.room.s
+        s.q("UPDATE accounts SET username=?, pw_hash=? WHERE id=?", (user, pw_hash, account_id))
+        s.q("DELETE FROM sessions WHERE account_id=?", (account_id,))
+        return account_id
 
     def admin(self, b):
         act, s = b.get("action"), self.room.s
