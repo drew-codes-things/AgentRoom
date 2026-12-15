@@ -135,6 +135,7 @@ class SignUpCaps(LiveHub):
         invite = threading.Thread(target=lambda: invite_status.append(
             self.post_from("203.0.113.9", "/api/setup", {"code": code, "username": "racer", "password": "a-long-password"})))
         real_q = type(self.store).q
+        self.addCleanup(setattr, hub.Handler, "signup_lock", hub.Handler.signup_lock)
         hub.Handler.signup_lock = watched_lock = WatchedLock()
 
         def q_then_let_the_invite_in(store, sql, args=()):
