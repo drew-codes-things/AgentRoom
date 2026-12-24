@@ -62,7 +62,7 @@ class LiveStreamLimits(LiveHub):
         self.assertEqual(answers, [200, 200, 429])
 
     def test_other_peoples_pages_never_keep_the_host_out(self):
-        host, others = self.join("hostperson"), [self.join(f"owner{n}") for n in range(3)]
+        host, others = self.join("hostperson"), [self.join(f"owner{n}") for n in range(4)]
         with mock.patch.object(hub, "STREAMS_TOTAL", 8), mock.patch.object(hub, "STREAMS_PER_ADDRESS", 2), \
                 mock.patch.object(hub, "STREAMS_KEPT_FOR_THE_HOST", 2):
             answers = [self.open_stream(f"198.51.100.{n}", cookie)[1].status for n, cookie in enumerate(others * 3)]

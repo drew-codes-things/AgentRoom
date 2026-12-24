@@ -69,6 +69,15 @@ class WrongSignIns(LiveHub):
         self.assertEqual(self.sign_in("teacher"), 429)
         self.assertEqual(self.sign_in("teacher", cookie=browser), 200)
 
+    def test_no_script_can_read_the_cookies(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/api/login", json.dumps({"username": "teacher", "password": PASSWORD}))
+        cookies = conn.getresponse().msg.get_all("Set-Cookie")
+        self.assertEqual([c.split("=")[0] for c in cookies], ["ar_session", "ar_browser"])
+        for cookie in cookies:
+            self.assertIn("HttpOnly", cookie.split("; "))
+
     def test_such_a_browser_has_a_limit_of_its_own(self):
         browser = self.browser_of("teacher")
         answers = [self.sign_in("teacher", "wrong", cookie=browser) for _ in range(13)]
