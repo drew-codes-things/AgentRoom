@@ -62,7 +62,7 @@
     <string name="about_heading">About</string>
     <string name="about_version">AgentRoom %1$s</string>
     <string name="about_credit">Based on Agent Room by Jacob Matthews</string>
-    <string name="about_copyright" tools:ignore="TypographyOther">Copyright (c) 2026 Jacob Matthews (GitHub: skep13). All rights reserved.</string>
+    <string name="about_copyright" tools:ignore="TypographyOther">Copyright (c) 2026 Jacob Matthews (GitHub: skep13) and contributors. MIT License.</string>
     <string name="about_original">Open the original project</string>
     <string name="back_to_room">Back to the room</string>
 </resources>

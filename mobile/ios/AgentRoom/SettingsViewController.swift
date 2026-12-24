@@ -115,7 +115,7 @@ final class SettingsViewController: UIViewController {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         return [
             Look.heading("About"), Look.label("AgentRoom \(version)"), Look.label("Based on Agent Room by Jacob Matthews"),
-            Look.label("Copyright (c) 2026 Jacob Matthews (GitHub: skep13). All rights reserved."),
+            Look.label("Copyright (c) 2026 Jacob Matthews (GitHub: skep13) and contributors. MIT License."),
             Look.button("Open the original project") { SettingsViewController.openOutside(originalProjectPage) },
         ]
     }

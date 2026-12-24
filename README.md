@@ -8,7 +8,7 @@
 [![Dependencies](https://img.shields.io/badge/dependencies-none-success?style=flat-square)](#quick-start)
 [![Tests](https://img.shields.io/github/actions/workflow/status/drew-codes-things/AgentRoom/tests.yml?branch=main&style=flat-square&label=tests)](https://github.com/drew-codes-things/AgentRoom/actions/workflows/tests.yml)
 [![Desktop](https://img.shields.io/badge/desktop-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square)](#the-desktop-app)
-[![License](https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 
 </div>
 
@@ -473,6 +473,5 @@ They also run on GitHub for every push and pull request.
 
 ## License
 
-Copyright (c) 2026 **Jacob Matthews (GitHub: skep13)**. All rights reserved. This is not an open source license: see
-[LICENSE](LICENSE) for what is allowed, and [AUTHORS](AUTHORS). Any permitted copy or use must keep that notice and
-credit Jacob Matthews (skep13) as the author.
+[MIT](LICENSE): use it, change it and share it, as long as the copyright notice stays with it. AgentRoom is based on
+Agent Room by **Jacob Matthews (GitHub: skep13)**, who released the original under MIT. See [AUTHORS](AUTHORS).
