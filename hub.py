@@ -463,6 +463,10 @@ def strip_pass(text):
     return (body + PASS_TAIL.sub("", end)).strip()
 
 
+def without_half_characters(value):
+    return json.loads(json.dumps(value, ensure_ascii=False).encode("utf-8", "replace"))
+
+
 def vtuple(v):
     return tuple(int(n) for n in re.findall(r"\d+", str(v))[:3])
 
@@ -2554,7 +2558,7 @@ class Handler(BaseHTTPRequestHandler):
         limit = 1024 * 1024 if urlparse(self.path).path == "/api/agent/reply" else MAX_BODY
         if not 0 <= n <= limit:
             raise ValueError("bad length")
-        return json.loads(self.rfile.read(n) or b"{}")
+        return without_half_characters(json.loads(self.rfile.read(n) or b"{}"))
 
     def same_origin(self):
         """Cookie-authenticated writes must come from this site."""
