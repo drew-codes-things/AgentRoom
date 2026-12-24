@@ -45,7 +45,6 @@ final class RoomViewController: UIViewController {
         bar.alignment = .center
         bar.isLayoutMarginsRelativeArrangement = true
         bar.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 4)
-        troubleView.isHidden = true
         for part in [bar, pageHolder, troubleView] {
             part.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(part)
@@ -136,6 +135,7 @@ final class RoomViewController: UIViewController {
         let name = String(room.dropFirst("https://".count))
         roomName.text = name
         roomName.accessibilityLabel = "Room: \(name)"
+        troubleView.isHidden = false
         load(address ?? startPage(of: room))
     }
 
@@ -271,11 +271,14 @@ extension RoomViewController: WKNavigationDelegate {
         String(address.prefix { $0 != "#" })
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         trouble = nil
-        hasShownPage = true
         troubleView.isHidden = true
         pageHolder.isHidden = false
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        hasShownPage = true
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

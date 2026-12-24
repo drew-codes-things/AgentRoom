@@ -27,6 +27,13 @@ final class RoomViewControllerTests: XCTestCase {
         XCTAssertTrue(condition())
     }
 
+    func testTheFirstLoadSaysThatItIsConnecting() throws {
+        let (screen, _) = try openApp()
+        XCTAssertFalse(screen.troubleView.isHidden)
+        XCTAssertEqual(screen.troubleView.title.text, "Connecting…")
+        XCTAssertFalse(screen.troubleView.retry.isEnabled)
+    }
+
     func testARoomOutOfReachShowsAPageWithARetryButton() async throws {
         let (screen, _) = try openApp()
         try await wait { screen.trouble == .unreachable }
