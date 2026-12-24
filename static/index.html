@@ -632,7 +632,8 @@ const REOPEN = {projects: () => openProjects(), "s-themes": () => openThemes(), 
                 setup: () => me ? openSetup(false) : setView("chat")};
 addEventListener("popstate", e => {
   const place = e.state && e.state.place;
-  if (!place || !document.body.classList.contains("inroom")) return;
+  if (!place || here === null) return;
+  returnToRoom();
   here = place;
   const [id, doc] = place.split(":");
   if (doc) openDoc(Number(doc)); else (REOPEN[id] || (() => setView(id)))();
@@ -828,41 +829,68 @@ for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => {
   for (const f of document.querySelectorAll("[data-pane]")) f.hidden = f.dataset.pane !== b.dataset.tab;
 };
 $("f-login").onsubmit = async e => { e.preventDefault();
-  if (await post("/api/login", {username: $("lu").value.trim(), password: $("lp").value}, e.target)) { key = ""; store.del("ar-key"); start(); } };
+  if (await post("/api/login", {username: $("lu").value.trim(), password: $("lp").value}, e.target)) { key = ""; store.del("ar-key"); enterAsNewLogin(); } };
 $("f-invite").onsubmit = async e => { e.preventDefault();
-  if (await post("/api/setup", {code: $("ic").value.trim(), username: $("iu").value.trim(), password: $("ip").value}, e.target)) { inviting = false; key = ""; store.del("ar-key"); start(); } };
+  const code = $("ic").value;
+  if (!await post("/api/setup", {code: code.trim(), username: $("iu").value.trim(), password: $("ip").value}, e.target)) return;
+  if ($("ic").value !== code) return;
+  inviting = false; key = ""; store.del("ar-key"); enterAsNewLogin(); };
+function enterAsNewLogin() {
+  if (here === null) start(); else location.replace(location.pathname);
+}
 $("ipshow").onchange = e => { $("ip").type = e.target.checked ? "text" : "password"; };
 // invite links: /#invite=CODE opens straight on "choose a login" with the code filled in
-{ const m = location.hash.match(/invite=([\w-]+)/);
-  if (m) { history.replaceState(null, "", location.pathname); setTimeout(() => openInvite(m[1])); } }
+const inviteInAddress = () => location.hash.match(/invite=([\w-]+)/);
 function showTab(name) {
   inviting = false;
   for (const x of document.querySelectorAll(".tabs button")) x.classList.toggle("on", x.dataset.tab === name);
   pane(name);
   const first = document.querySelector(`[data-pane="${name}"] input`); if (first) first.focus();
 }
-$("to-guest").onclick = e => { e.preventDefault(); store.set("ar-guest", "1"); start(); };   // watching needs no key
+$("to-guest").onclick = e => { e.preventDefault(); inviting = false; store.set("ar-guest", "1"); start(); };   // watching needs no key
 for (const a of document.querySelectorAll(".to-login")) a.onclick = e => { e.preventDefault(); showTab("login"); };
 // Old sign-up links (/room#join=CODE) and /room#register open on Register.
-if (/^#(join=|register)/.test(location.hash)) { history.replaceState(null, "", location.pathname); setTimeout(() => showTab("register")); }
+const isRegisterLink = () => /^#(join=|register)/.test(location.hash);
+function openAddressLink() {
+  const invite = inviteInAddress();
+  if (!invite && !isRegisterLink()) return;
+  history.replaceState(here && {place: here}, "", location.pathname);
+  setTimeout(() => invite ? openInvite(invite[1]) : showTab("register"));
+}
+openAddressLink();
+addEventListener("hashchange", openAddressLink);
 $("f-join").onsubmit = async e => { e.preventDefault();
   const d = await post("/api/join", {name: $("jn").value.trim(), password: $("jp").value}, e.target);
-  if (d) { key = ""; store.del("ar-key"); d.recovery ? showRecovery(d.recovery, start) : start(); } };
+  if (d) { key = ""; store.del("ar-key"); d.recovery ? showRecovery(d.recovery, enterAsNewLogin) : enterAsNewLogin(); } };
 function showRecovery(code, then){
   $("reccode").textContent = code; $("recbox").hidden = false; $("recdone").focus();
   $("reccopy").onclick = () => navigator.clipboard.writeText(code).then(() => { $("reccopy").textContent = "Copied"; }).catch(() => {});
   $("recdone").onclick = () => { $("recbox").hidden = true; $("reccopy").textContent = "Copy"; if (then) then(); };
 }
 let inviting = false;
+function returnToRoom() { inviting = false; document.body.classList.add("inroom"); }
+function closeBoxesOverRoom() {
+  if (!$("askbox").hidden) $("ask-no").onclick();
+  $("searchbox").hidden = $("peoplebox").hidden = true;
+}
+function forgetTypedInvite() {
+  $("f-invite").reset();
+  $("ip").type = "password"; $("iu").readOnly = false; $("iu-label").textContent = "Choose a username";
+}
 function openInvite(code) {                 // a reset or invite link: just choose a password
   inviting = true;
+  closeBoxesOverRoom(); cityOff(); show("gate");
+  if ($("ic").value !== code) forgetTypedInvite();
   $("ic").value = code; $("ic-field").hidden = true;
+  $("f-invite").querySelector(".err").textContent = "";
   pane("invite"); for (const x of document.querySelectorAll(".tabs button")) x.classList.toggle("on", x.dataset.tab === "invite");
   $("f-invite").querySelector("p").textContent = "Choose a new password and you're in.";
   fetch("/api/invite-info", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({code})})
     .then(r => r.json()).then(d => {
+      if ($("ic").value !== code) return;
       if (!d.name) { $("f-invite").querySelector(".err").textContent = d.error || "That link has expired. Ask the host for a new one."; return; }
-      $("iu").value = d.username || d.name; $("iu").readOnly = !!d.username;
+      if (d.username || !$("iu").value) $("iu").value = d.username || d.name;
+      $("iu").readOnly = !!d.username;
       $("iu-label").textContent = d.username ? "Your username" : "Choose a username";
       $("f-invite").querySelector("p").textContent = d.username
         ? `Hi ${d.username}! Choose a new password for ${d.name} and you're in.`
@@ -876,7 +904,7 @@ $("f-reset").onsubmit = async e => { e.preventDefault();
   if (await post("/api/reset-request", {username: $("ru").value.trim()}, e.target)) { $("ru-done").hidden = false; } };
 $("rc-go").onclick = async () => {
   const d = await post("/api/reset", {username: $("ru").value.trim(), recovery: $("rc").value, password: $("rp").value}, $("f-reset"));
-  if (d) { key = ""; store.del("ar-key"); $("f-reset").reset(); showRecovery(d.recovery, start); } };
+  if (d) { key = ""; store.del("ar-key"); $("f-reset").reset(); showRecovery(d.recovery, enterAsNewLogin); } };
 $("rl-go").onclick = () => { const v = $("rl").value.trim(); const m = v.match(/invite=([\w-]+)/); if (v) openInvite(m ? m[1] : v); };
 $("newrec").onclick = async () => {
   if (me && me.has_recovery && !await ask("Make a new recovery code? Your old one will stop working.")) return;
@@ -1189,7 +1217,7 @@ const runSearch = async () => {
 };
 $("search-q").oninput = () => { clearTimeout(searchT); searchT = setTimeout(runSearch, 250); };
 $("search-all").onchange = runSearch;
-function openDoc(id){ docId = id; show("docview"); $("projbar").hidden = true; refreshDoc(true); }
+function openDoc(id){ returnToRoom(); docId = id; show("docview"); $("projbar").hidden = true; refreshDoc(true); }
 $("projbtn").onclick = openProjects;
 
 // ---- themes: a theme is a list of checked values (colours + a few choices), never CSS

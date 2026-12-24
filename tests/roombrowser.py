@@ -1,0 +1,91 @@
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import hub
+from livehub import LiveHub
+
+CHROME = next(filter(None, map(shutil.which, ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"))), None)
+ANSWER_SECONDS = 60
+DRIVER = """<!doctype html><iframe id="room" style="width:412px;height:800px"></iframe><script>
+const frame = document.getElementById("room");
+const room = () => frame.contentWindow;
+const $ = id => frame.contentDocument.getElementById(id);
+const shows = id => !!$(id) && $(id).getClientRects().length > 0;
+const wait = ms => new Promise(done => setTimeout(done, ms));
+async function until(what, isTrue) {
+  for (let tries = 0; tries < 100; tries++) {
+    try { if (isTrue()) return; } catch (error) { if (!(error instanceof TypeError)) throw error; }
+    await wait(50);
+  }
+  throw new Error("never happened: " + what);
+}
+function check(what, isTrue) { if (!isTrue) throw new Error("not so: " + what); }
+const send = (path, body) => fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+const visit = path => { frame.src = path; };
+const openLink = fragment => { room().location.hash = fragment; };
+const inRoom = () => frame.contentDocument.body.classList.contains("inroom") && shows("chatview");
+const failWith = status => send("/test/fail", {status});
+async function run() {
+SCENARIO
+}
+run().then(() => send("/test/result", {}), error => send("/test/result", {error: String(error.stack || error)}));
+</script>"""
+
+
+class DrivenHandler(hub.Handler):
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/test/drive":
+            return self.send(200, self.server.driver.encode(), "text/html; charset=utf-8")
+        if path == "/api/state" and self.server.failing:
+            return self.send(self.server.failing, {"error": "down"})
+        return super().do_GET()
+
+    def do_POST(self):
+        if self.path == "/test/fail":
+            self.server.failing = self.body()["status"]
+            return self.send(200, {})
+        if self.path == "/test/result":
+            self.server.result = self.body()
+            self.send(200, {})
+            return self.server.answered.set()
+        return super().do_POST()
+
+
+class RoomInBrowser(LiveHub):
+    def setUp(self):
+        super().setUp()
+        self.server.RequestHandlerClass = DrivenHandler
+        self.server.failing = 0
+        self.server.answered = threading.Event()
+
+    def join_ready(self, name):
+        cookie = self.join(name)
+        self.store.q("UPDATE agents SET ready=1 WHERE name=?", (name,))
+        return cookie
+
+    def invite_for(self, name):
+        return self.store.new_invite(self.store.q("SELECT id FROM agents WHERE name=?", (name,)).fetchone()["id"])
+
+    def drive(self, scenario, **values):
+        constants = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in values.items())
+        self.server.driver = DRIVER.replace("SCENARIO", constants + scenario)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+            browser = subprocess.Popen(
+                [CHROME, "--headless=new", "--mute-audio", "--no-first-run", "--disable-background-networking", "--disable-gpu",
+                 "--password-store=basic", f"--user-data-dir={profile}", f"http://127.0.0.1:{self.port}/test/drive"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            try:
+                has_answered = self.server.answered.wait(ANSWER_SECONDS)
+            finally:
+                os.killpg(browser.pid, signal.SIGKILL)
+                browser.wait()
+        self.assertTrue(has_answered, "the browser gave no answer")
+        self.assertEqual(self.server.result, {})

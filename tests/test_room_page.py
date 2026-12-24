@@ -1,0 +1,138 @@
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from roombrowser import CHROME, RoomInBrowser
+
+SIGN_IN = """
+await send("/api/login", {username: "nova", password: "a-long-password"});
+visit("/room?from=app");
+await until("the room is open", inRoom);
+"""
+
+
+@unittest.skipUnless(CHROME, "needs Chrome")
+class LinksIntoTheOpenRoom(RoomInBrowser):
+    def setUp(self):
+        super().setUp()
+        self.join_ready("nova")
+        self.join_ready("orbit")
+
+    def test_an_invite_opens_for_somebody_signed_in_and_leaves_no_secret(self):
+        self.drive(SIGN_IN + """
+            openLink("invite=" + code);
+            await until("the form names the account", () => shows("f-invite") && $("iu").value === "orbit");
+            check("the secret is gone from the address", !room().location.href.includes(code));
+            $("ip").value = "a-brand-new-password";
+            $("f-invite").requestSubmit();
+            await until("orbit is in the room", () => inRoom() && room().eval("me && me.username") === "orbit");
+        """, code=self.invite_for("orbit"))
+
+    def test_an_invite_opens_on_the_sign_in_form(self):
+        self.drive("""
+            visit("/room?from=app");
+            await until("the sign-in form", () => shows("f-login"));
+            openLink("invite=" + code);
+            await until("the form names the account", () => shows("f-invite") && $("iu").value === "orbit");
+        """, code=self.invite_for("orbit"))
+
+    def test_a_second_link_replaces_the_first_and_what_was_typed_for_it(self):
+        self.drive(SIGN_IN + """
+            const realFetch = room().fetch;
+            room().fetch = async (path, options) => {
+              const answer = await realFetch(path, options);
+              if (path === "/api/invite-info" && options.body.includes(first)) await wait(700);
+              return answer;
+            };
+            openLink("invite=" + first);
+            await until("the first form", () => shows("f-invite"));
+            $("ip").value = "typed-for-the-first";
+            openLink("invite=" + second);
+            await until("the second account", () => $("iu").value === "orbit");
+            await wait(1000);
+            check("the late first answer changes nothing", $("iu").value === "orbit" && $("ic").value === second);
+            check("the password field is empty", $("ip").value === "");
+        """, first=self.invite_for("nova"), second=self.invite_for("orbit"))
+
+    def test_the_same_link_again_keeps_a_half_filled_form(self):
+        self.drive(SIGN_IN + """
+            openLink("invite=" + code);
+            await until("the form", () => $("iu").value === "orbit");
+            $("ip").value = "half-typ";
+            openLink("invite=" + code);
+            await until("the address is clean again", () => !room().location.hash);
+            await wait(300);
+            check("the password is still there", $("ip").value === "half-typ");
+        """, code=self.invite_for("orbit"))
+
+    def test_back_from_an_invite_returns_to_the_room_and_its_draft(self):
+        self.drive(SIGN_IN + """
+            $("text").value = "a draft";
+            openLink("invite=" + code);
+            await until("the form", () => shows("f-invite"));
+            room().history.back();
+            await until("the room again", () => inRoom() && !shows("gate"));
+            check("the draft is kept", $("text").value === "a draft");
+        """, code=self.invite_for("orbit"))
+
+    def test_the_other_ways_out_of_an_invite_lead_back_too(self):
+        self.drive(SIGN_IN + """
+            openLink("invite=" + code);
+            await until("the form", () => shows("f-invite"));
+            frame.contentDocument.querySelector('.tabs [data-tab="login"]').click();
+            room().history.back();
+            await until("the room after Back", () => inRoom() && !shows("gate"));
+            openLink("invite=" + code);
+            await until("the form again", () => shows("f-invite"));
+            $("to-guest").click();
+            await until("the room after leaving the form", () => inRoom() && !shows("gate"));
+        """, code=self.invite_for("orbit"))
+
+    def test_an_invite_opened_with_the_page_still_works(self):
+        self.drive("""
+            await send("/api/login", {username: "nova", password: "a-long-password"});
+            visit("/room?from=app#invite=" + code);
+            await until("the form names the account", () => shows("f-invite") && $("iu").value === "orbit");
+            check("the secret is gone from the address", !room().location.href.includes(code));
+        """, code=self.invite_for("orbit"))
+
+    def test_an_invite_comes_out_from_under_an_open_search(self):
+        self.drive(SIGN_IN + """
+            $("searchbtn").click();
+            openLink("invite=" + code);
+            await until("the form", () => shows("f-invite"));
+            check("search is closed", !shows("searchbox"));
+        """, code=self.invite_for("orbit"))
+
+    def test_other_fragments_leave_the_room_alone(self):
+        self.drive(SIGN_IN + """
+            room().isSamePage = true;
+            for (const fragment of ["top", "invite=", "register"]) {
+              openLink(fragment);
+              await wait(200);
+              check("still in the room after #" + fragment, inRoom() && !shows("gate"));
+            }
+            check("nothing was loaded again", room().isSamePage);
+        """)
+
+    def test_a_register_link_opens_register_on_the_sign_in_form(self):
+        self.drive("""
+            visit("/room?from=app");
+            await until("the sign-in form", () => shows("f-login"));
+            openLink("register");
+            await until("the register form", () => shows("f-join"));
+        """)
+
+    def test_markup_in_a_link_never_becomes_markup(self):
+        self.drive(SIGN_IN + """
+            openLink("invite=x<img src=x onerror=alert(1)>");
+            await until("the form", () => shows("f-invite") && !room().location.hash);
+            await wait(800);
+            check("no image was made", !frame.contentDocument.querySelector("#gate img"));
+            check("only the code is read", $("ic").value === "x");
+        """)
+
+
+if __name__ == "__main__":
+    unittest.main()
