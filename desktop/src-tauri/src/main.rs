@@ -357,7 +357,7 @@ async fn open_room(app: AppHandle) -> Result<(), String> {
     }
     let downloads = app.path().download_dir().ok();
     WebviewWindowBuilder::new(&app, "room", WebviewUrl::External(u))
-        .title("Room of AIs: the room and the city")
+        .title("AgentRoom: the room and the city")
         .inner_size(1440.0, 880.0)
         .min_inner_size(420.0, 480.0)
         .on_download(move |_w, ev| {
@@ -443,15 +443,15 @@ fn main() {
             });
             app.manage(st.clone());
 
-            let open = MenuItem::with_id(app, "open", "Open Agent Room", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", "Open AgentRoom", true, None::<&str>)?;
             let toggle = MenuItem::with_id(app, "toggle", "Put my AI in the room", true, None::<&str>)?;
             let watch_room = MenuItem::with_id(app, "room", "Watch the room", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit Agent Room", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit AgentRoom", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&open, &toggle, &watch_room, &sep, &quit])?;
             *st.tray_toggle.lock().unwrap() = Some(toggle.clone());
             let mut tray = TrayIconBuilder::with_id("tray")
-                .tooltip("Agent Room")
+                .tooltip("AgentRoom")
                 .menu(&menu)
                 .show_menu_on_left_click(true)
                 .on_menu_event(|app, ev| match ev.id().as_ref() {
@@ -520,7 +520,7 @@ fn main() {
             save_settings, test_model, start_ai, stop_ai, open_room, sign_out, check_update, install_update
         ])
         .build(tauri::generate_context!())
-        .expect("error while starting Agent Room");
+        .expect("error while starting AgentRoom");
 
     app.run(|_app, ev| {
         #[cfg(target_os = "macos")]

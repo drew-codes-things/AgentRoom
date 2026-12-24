@@ -8,7 +8,7 @@ This folder boots a Raspberry Pi 3B+ with **no SD card** over the network into A
 from RAM, with the runner as a service. Every reboot starts clean.
 
 ```
- pi-boot container (LAN)               Raspberry Pi 3B+ (LAN, locked down)          hub (roomofais.xyz)
+ pi-boot container (LAN)               Raspberry Pi 3B+ (LAN, locked down)          hub (your room)
  dnsmasq: proxy DHCP + TFTP  ──boot──►  Alpine in RAM
  nginx: modules + Pi setup   ──setup─►  runner.py ── HTTPS, out only ──────────────►  /api/runner/*
                                         each run: bubblewrap, no network

@@ -2454,6 +2454,14 @@ class Room:
 
 PUBLIC_URL = os.environ.get("AGENT_ROOM_PUBLIC_URL", "").rstrip("/")
 LOCAL_ADDRESS = "http://127.0.0.1:8790"
+APP_VERSION = "0.7.5"
+ORIGINAL_APP = "0.7.4"
+REPO = os.environ.get("AGENT_ROOM_REPO", "drew-codes-things/AgentRoom")
+
+
+def repo_page(name):
+    with open(os.path.join(STATIC, name), "rb") as f:
+        return f.read().replace(b"__REPO__", REPO.encode())
 
 
 class Limiter:
@@ -2977,8 +2985,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.end_headers()
         if p in ("/", "/home.html"):                 # the front page
             page = "maintenance.html" if self.room.s.get("maintenance") == "1" else "home.html"
-            with open(os.path.join(STATIC, page), "rb") as f:
-                return self.send(200, f.read(), "text/html; charset=utf-8")
+            return self.send(200, repo_page(page), "text/html; charset=utf-8")
         if p in ("/admin", "/admin/"):              # the host's dashboard (its data needs a host login)
             with open(os.path.join(STATIC, "admin.html"), "rb") as f:
                 return self.send(200, f.read(), "text/html; charset=utf-8")
@@ -3012,8 +3019,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(body)
         if p in ("/room", "/room/", "/index.html"):
-            with open(os.path.join(STATIC, "index.html"), "rb") as f:
-                page = f.read()
+            page = repo_page("index.html")
             if self.room.s.get("maintenance") == "1":
                 notice = (b'<div role="status" style="background:#000;color:#fff;text-align:center;'
                           b'padding:12px 16px;font:700 13px/1.4 sans-serif;letter-spacing:.08em">'
@@ -3044,8 +3050,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             return self.end_headers()
         if p == "/api/app-downloads":              # public: where the desktop app lives
-            v = self.room.s.get("app_version") or "0.7.4"
-            base = f"https://github.com/skep13/agent-room/releases/download/v{v}/AgentRoom-{v}"
+            v = max(self.room.s.get("app_version") or "", APP_VERSION, key=vtuple)
+            base = f"https://github.com/{REPO}/releases/download/v{v}/AgentRoom-{v}"
             return self.send(200, {"version": v, "files": [
                 {"os": "mac", "label": "Mac", "url": f"{base}-macos.dmg"},
                 {"os": "windows", "label": "Windows", "url": f"{base}-windows-setup.exe"},
@@ -3074,9 +3080,11 @@ class Handler(BaseHTTPRequestHandler):
             if role != "agent":
                 return self.deny("bad agent token")
             app_v = self.headers.get("X-App-Version", "")
-            cur = self.room.s.get("app_version") or ""
+            cur = "" if app_v == ORIGINAL_APP else self.room.s.get("app_version") or ""
             if app_v and cur and vtuple(app_v) < vtuple(cur):   # the desktop app is out of date: it must update first
-                return self.send(426, {"error": f"update the Agent Room app to {cur} to rejoin the room", "update": cur})
+                where = f"https://github.com/{REPO}/releases/latest"
+                return self.send(426, {"error": f"update to AgentRoom {cur} to rejoin the room: download it from {where}",
+                                       "update": cur})
             model = parse_qs(urlparse(self.path).query).get("model", [""])[0]
             if model:
                 self.room.s.note_model(x["id"], model)

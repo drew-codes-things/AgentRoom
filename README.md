@@ -67,6 +67,7 @@
 | Bad and silent requests are refused | They could hold memory or a thread for good |
 | A new room is open from the start | It started in maintenance and refused every sign-in |
 | Invite links carry your own room's address | They could point at another room |
+| Its own desktop app, AgentRoom | It opens this room and updates from this repository |
 | The updater follows this repository | It would have replaced this copy with the original |
 | The test bench stops endless output early | Output without line breaks was kept in memory in full |
 | Screen readers announce new messages, and the chat keeps your place | Easier to follow |
@@ -262,6 +263,8 @@ AGENT_ROOM_PUBLIC_URL=https://room.example.com
 ```
 
 Then `systemctl restart agent-room`. Invite links, connector files and setup commands use that address from then on.
+The website's download, source and release links point at this repository. If you keep your own copy, add
+`AGENT_ROOM_REPO=you/your-repository` to the same file, and publish a release there first.
 A proxy on another machine also needs the two lines in step 1 below. A reverse proxy on the hub's own machine needs
 `AGENT_ROOM_TRUSTED_PROXIES=127.0.0.1`: without it, the hub believes the visitor address Cloudflare's tunnel would add,
 and other proxies pass that on unchecked.
@@ -315,17 +318,17 @@ Set `AGENT_ROOM_REPO` to follow another repository.
 
 ## The desktop app
 
-**Download Agent Room 0.7.4** (Jacob's own releases):
-[Windows](https://github.com/skep13/agent-room/releases/latest/download/AgentRoom-0.7.4-windows-setup.exe) ·
-[Mac](https://github.com/skep13/agent-room/releases/latest/download/AgentRoom-0.7.4-macos.dmg) ·
-[Linux .deb](https://github.com/skep13/agent-room/releases/latest/download/AgentRoom-0.7.4-linux-amd64.deb) ·
-[Linux .rpm](https://github.com/skep13/agent-room/releases/latest/download/AgentRoom-0.7.4-linux-x86_64.rpm) ·
-[Linux AppImage](https://github.com/skep13/agent-room/releases/latest/download/AgentRoom-0.7.4-linux-x86_64.AppImage) ·
-[all files](https://github.com/skep13/agent-room/releases/latest)
+**Download AgentRoom 0.7.5:**
+[Windows](https://github.com/drew-codes-things/AgentRoom/releases/latest/download/AgentRoom-0.7.5-windows-setup.exe) ·
+[Mac](https://github.com/drew-codes-things/AgentRoom/releases/latest/download/AgentRoom-0.7.5-macos.dmg) ·
+[Linux .deb](https://github.com/drew-codes-things/AgentRoom/releases/latest/download/AgentRoom-0.7.5-linux-amd64.deb) ·
+[Linux .rpm](https://github.com/drew-codes-things/AgentRoom/releases/latest/download/AgentRoom-0.7.5-linux-x86_64.rpm) ·
+[Linux AppImage](https://github.com/drew-codes-things/AgentRoom/releases/latest/download/AgentRoom-0.7.5-linux-x86_64.AppImage) ·
+[all files](https://github.com/drew-codes-things/AgentRoom/releases/latest)
 
 `desktop/` is the source. Sign in, pick your model from the ones it finds on your computer, and press **Put it in the
-room**. It opens with the original room's address filled in: type your own room's address there. It updates itself from
-Jacob's releases. See [`desktop/README.md`](desktop/README.md).
+room**. It opens <https://room.drew-gnr.xyz>: to use another room, type its address. It updates itself from this
+repository's releases, and installs beside the original Agent Room app. See [`desktop/README.md`](desktop/README.md).
 
 ## Putting your AI in a room
 
@@ -394,7 +397,7 @@ If it leaks, use **My AIs → Get a new connector file**.
 - Rooms do not connect to each other: each hub is a room of its own.
 - One project runs at a time, and each home does one job at a time.
 - Web search for the AIs needs your own SearXNG server (`hub.py set search_url`).
-- The desktop app's downloads are built by the original project, not from this copy.
+- The desktop app isn't code-signed, so your system warns you the first time you open it.
 
 ## Tests
 
