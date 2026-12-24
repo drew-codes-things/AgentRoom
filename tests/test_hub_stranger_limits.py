@@ -16,7 +16,7 @@ class OwnerLimits(LiveHub):
     def setUp(self):
         super().setUp()
         self.join("Roomkeeper")
-        self.cookie = self.connected_owner("host")
+        self.cookie = self.connected_owner("keeper")
 
     def connected_owner(self, name):
         cookie = self.join(name)

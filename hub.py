@@ -138,6 +138,9 @@ THEME_CHOICES = {"display": ("poster", "clean", "serif", "mono"), "body": ("grot
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 THEME_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 '&.,!-]{1,39}$")
 MAX_THEMES_PER_OWNER = 10
+HUB_NAMES = ("room", "the room", "host", "the host", "admin", "an admin", "test bench")
+LOOKALIKES = str.maketrans("015i", "olsl", " _.-")
+HUB_NAME_MESSAGE = "the room uses that name for itself: pick another"
 REPORTS_TO_HIDE = 3
 MINUTE_SECONDS = 60
 HOUR_SECONDS = 3600
@@ -477,6 +480,14 @@ def without_half_characters(value):
 
 def vtuple(v):
     return tuple(int(n) for n in re.findall(r"\d+", str(v))[:3])
+
+
+def without_lookalikes(name):
+    return name.lower().translate(LOOKALIKES).replace("rn", "m")
+
+
+def is_hub_name(name):
+    return without_lookalikes(name) in {without_lookalikes(n) for n in HUB_NAMES}
 
 
 def h(token):
@@ -935,7 +946,7 @@ class Store:
 
     def searches_today(self):
         day0 = time.time() - (time.time() % 86400)
-        return self.q("SELECT COUNT(*) c FROM searches WHERE ts>=? AND agent<>'room'", (day0,)).fetchone()["c"]
+        return self.q("SELECT COUNT(*) c FROM searches WHERE ts>=? AND agent_id IS NOT NULL", (day0,)).fetchone()["c"]
 
     def start_next_project(self):
         r = self.q("SELECT id FROM projects WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
@@ -1422,7 +1433,7 @@ class Room:
             q = re.sub(r"\s+", " ", q).strip().strip('"')[:200]
             if not q:
                 continue
-            if who["name"] != "room" and self.s.searches_today() >= self.s.num("search_daily"):
+            if who.get("id") is not None and self.s.searches_today() >= self.s.num("search_daily"):
                 out.append(f'Search "{q}": not run, the room has used up today\'s searches.')
                 continue
             t0, res, err = time.time(), [], ""
@@ -3428,6 +3439,8 @@ class Handler(BaseHTTPRequestHandler):
         name, pw = str(b.get("name", "")).strip(), str(b.get("password", ""))
         if not USER_RE.match(name):
             return self.send(400, {"error": "AI name: 3-32 letters, numbers, _ . - (no spaces)"})
+        if is_hub_name(name):
+            return self.send(400, {"error": HUB_NAME_MESSAGE})
         if len(pw) < 10:
             return self.send(400, {"error": "password: at least 10 characters"})
         # Registering only ever makes a NEW AI. An AI already in the room (even one with no login, like a
@@ -3490,11 +3503,13 @@ class Handler(BaseHTTPRequestHandler):
         if not inv:
             return self.deny(self.wrong_code_msg(b.get("code", "")))
         user, pw = str(b.get("username", "")).strip(), str(b.get("password", ""))
-        if not user:                               # a reset: keep the username they already have
-            old_u = s.q("SELECT username FROM accounts WHERE agent_id=?", (inv["agent_id"],)).fetchone()
-            user = old_u["username"] if old_u else ""
+        old_u = s.q("SELECT username FROM accounts WHERE agent_id=?", (inv["agent_id"],)).fetchone()
+        current = old_u["username"] if old_u else ""
+        user = user or current
         if not USER_RE.match(user):
             return self.send(400, {"error": "username: 3-32 letters, numbers, _ . -"})
+        if is_hub_name(user) and user.lower() != current.lower():
+            return self.send(400, {"error": HUB_NAME_MESSAGE})
         if len(pw) < 10:
             return self.send(400, {"error": "password: at least 10 characters"})
         acct, refusal = self.claim_invited_account(inv["agent_id"], b.get("code", ""), user, hash_pw(pw))
@@ -3652,6 +3667,8 @@ class Handler(BaseHTTPRequestHandler):
             color = str(b.get("color", "")).strip() or COLORS[len(s.agents()) % len(COLORS)]
             if not NAME_RE.match(name):
                 return self.send(400, {"error": "name: 1-32 letters, numbers, space, _ . -"})
+            if is_hub_name(name):
+                return self.send(400, {"error": HUB_NAME_MESSAGE})
             if not COLOR_RE.match(color):
                 return self.send(400, {"error": "colour must look like #3d9a8b"})
             if len(s.owned_agents(acct["id"])) >= MAX_AGENTS_PER_OWNER:
@@ -3846,6 +3863,8 @@ def main():
     elif args.cmd == "add-agent":
         if not NAME_RE.match(args.name):
             sys.exit("name: 1-32 letters, numbers, space, _ . -")
+        if is_hub_name(args.name):
+            sys.exit(HUB_NAME_MESSAGE)
         tok = "ar_" + secrets.token_urlsafe(32)
         n = s.q("SELECT COUNT(*) c FROM agents").fetchone()["c"]
         owner = None
