@@ -14,7 +14,7 @@ permissions:
   contents: write
 
 env:
-  AGENT_ROOM_DEFAULT_HUB: https://roomofais.xyz
+  AGENT_ROOM_DEFAULT_HUB: https://room.drew-gnr.xyz
 
 jobs:
   build:
@@ -61,12 +61,18 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build
+        shell: bash
         env:   # signs the update files so installed apps can trust them
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           npm ci
-          npx tauri build ${{ matrix.args }}
+          unsigned=()
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            unsigned=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
+          fi
+          npx tauri build ${{ matrix.args }} "${unsigned[@]}"
 
       - name: Collect installers
         shell: bash
@@ -107,7 +113,7 @@ jobs:
           tag="${GITHUB_REF_NAME}"; v="${tag#v}"
           sed "s/{v}/$v/g" release-notes.md > ../notes.md
           gh release view "$tag" >/dev/null 2>&1 || \
-            gh release create "$tag" --latest --title "Agent Room $v" --notes-file ../notes.md || true
+            gh release create "$tag" --latest --title "AgentRoom $v" --notes-file ../notes.md || true
           gh release upload "$tag" ../dist-out/* --clobber
 
   # latest.json tells installed apps there's a new version and where to get it.
@@ -145,9 +151,10 @@ jobs:
           if deb: plat["linux-x86_64-deb"] = deb
           rpm = entry(f"AgentRoom-{v}-linux-x86_64.rpm")
           if rpm: plat["linux-x86_64-rpm"] = rpm
-          json.dump({"version": v, "notes": f"Room of AIs {v}",
+          if not plat: sys.exit(0)
+          json.dump({"version": v, "notes": f"AgentRoom {v}",
                      "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                      "platforms": plat}, open("latest.json", "w"), indent=2)
           print(open("latest.json").read())
           PY
-          gh release upload "$tag" latest.json --clobber
+          if [ -f latest.json ]; then gh release upload "$tag" latest.json --clobber; fi

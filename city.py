@@ -98,9 +98,9 @@ NICE = {"flood": "Flood", "earthquake": "Earthquake", "wildfire": "Wildfire", "d
         "pandemic": "Pandemic", "gridfailure": "Grid failure", "crash": "Economic crash", "meteor": "Meteor strike",
         "nuclearwinter": "Nuclear winter", "outbreak": "Outbreak"}
 
-ACTION_RE = re.compile(r"\[\s*(build|upgrade|demolish|repair|tax|policy|stockpile)\b([^\]]*)\](?:[ \t]*(?:::|-|—|:)[ \t]*([^\n\[]*))?", re.I)
-YES_RE = re.compile(r"\[\s*yes\s*:?\s*([\d,\s and]+)\]", re.I)
-NO_RE = re.compile(r"\[\s*no\s*:?\s*([\d,\s and]+)\]", re.I)
+ACTION_RE = re.compile(r"\[\s*(build|upgrade|demolish|repair|tax|policy|stockpile)\b([^\[\]]*)\](?:[ \t]*(?:::|-|\u2014|:)[ \t]*([^\n\[]*))?", re.I)
+YES_RE = re.compile(r"\[\s*yes([\d,:\s and]*)\]", re.I)
+NO_RE = re.compile(r"\[\s*no([\d,:\s and]*)\]", re.I)
 
 GUIDE = (
     "You are {name}, one of the councillors who build and run a city together. The other councillors are "
@@ -173,6 +173,8 @@ class City:
         self.paused_reason = ""
         self.dirty = True
         self.last_save = 0
+        self.version = 0
+        self.built_reports = {}
         st = self.kv("council")
         self.st = json.loads(st) if st else None
         if not self.st:
@@ -194,6 +196,7 @@ class City:
             cur = self.db.execute(sql, args)
             rows = Rows(cur)
             self.db.commit()
+            self.version += rows.rowcount > 0
             return rows
 
     def save(self):
@@ -1210,10 +1213,14 @@ class City:
         return out
 
     def report(self, rid):
-        r = self.q("SELECT * FROM runs WHERE id=?", (rid,)).fetchone()
-        if not r:
-            return None
-        return {"id": rid, "body": self.build_report(dict(r)), "end": r["ended"] or time.time(),
+        with self.lock:
+            r = self.q("SELECT * FROM runs WHERE id=?", (rid,)).fetchone()
+            if not r:
+                return None
+            if self.built_reports.get(rid, (None,))[0] != self.version:
+                self.built_reports[rid] = (self.version, self.build_report(dict(r)))
+            body = self.built_reports[rid][1]
+        return {"id": rid, "body": body, "end": r["ended"] or time.time(),
                 "title": f"Run {rid}: {r['name']}"}
 
     def write_report(self, start=None, end=None, auto=False):

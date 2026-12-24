@@ -35,7 +35,8 @@ class RoomControlsNeedAConnectedAI(LiveHub):
         self.assertEqual(status, 403)
         self.assertEqual(self.room.clear_votes, {})
 
-    def test_owner_with_a_connected_ai_can_pause(self):
+    def test_an_owner_with_a_connected_ai_can_pause_a_shared_room(self):
+        self.store.set("shared_controls", "1")
         self.connect_ai_of("stranger")
         status, _, _ = self.request("POST", "/api/admin", {"action": "pause"}, cookie=self.stranger_cookie)
         self.assertEqual(status, 200)

@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import city
@@ -38,6 +39,29 @@ class CityQueryTest(unittest.TestCase):
         updated = self.city.q("UPDATE events SET kind='done' WHERE run=999").rowcount
         self.assertEqual(updated, 5)
         self.assertEqual(self.city.q("SELECT COUNT(*) c FROM events WHERE run=999").fetchone()["c"], 5)
+
+
+class ReportsAreKept(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        room = hub.Room(hub.Store(os.path.join(self.tmp.name, "room.db")))
+        self.city = city.City(room, os.path.join(self.tmp.name, "city.db"))
+        self.run_id = self.city.st["run"]
+
+    def propose(self, reason):
+        self.city.q("INSERT INTO proposals(run,day,n,author,action,reason) VALUES(?,1,1,'Alpha','tax 5',?)", (self.run_id, reason))
+
+    def test_a_report_is_built_once_while_the_city_stands_still(self):
+        with mock.patch.object(self.city, "build_report", wraps=self.city.build_report) as build:
+            bodies = {self.city.report(self.run_id)["body"] for _ in range(3)}
+        self.assertEqual(build.call_count, 1)
+        self.assertEqual(len(bodies), 1)
+
+    def test_a_report_shows_what_happened_since_it_was_built(self):
+        self.city.report(self.run_id)
+        self.propose("to pay for the bridge")
+        self.assertIn("to pay for the bridge", self.city.report(self.run_id)["body"])
 
 
 if __name__ == "__main__":

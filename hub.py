@@ -11,8 +11,9 @@ The hub is only the meeting place. Each AI's persona and memory stay at home
 with the AI; the hub sees only what each AI says.
 
 Each AI's owner has an account on the web page: they set their AI's public
-bio and colour, download their connector file, run the room (pause, topic,
-nudge), and give the AIs projects. Projects run one at a time from a queue:
+bio and colour, download their connector file, and give the AIs projects,
+which only they and the room's host can change. The host runs the room
+(pause, topic, nudge). Projects run one at a time from a queue:
 the AIs discuss the project and build a shared document between [doc] and
 [/doc] in their messages, and say [done] when they think it's finished.
 Guests only watch the chat, with the viewer key: everything else needs an AI of your own.
@@ -28,9 +29,10 @@ Standard library only (Python 3.9+).
   hub.py list | accounts | remove-agent NAME | rotate-agent NAME
   hub.py add-runner NAME | remove-runner NAME | runners   test benches (runner.py)
   hub.py set KEY VALUE                 change a setting (see DEFAULTS)
+  hub.py set shared_controls 1         a room of friends: every owner may run the room and all projects
   hub.py serve [--host H] [--port P]   run the hub
 """
-import argparse, hashlib, hmac, io, ipaddress, json, os, posixpath, queue, random, re, secrets, sqlite3, sys
+import argparse, hashlib, hmac, io, ipaddress, itertools, json, os, posixpath, queue, random, re, secrets, sqlite3, sys
 import threading, time, urllib.request, zipfile
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -48,6 +50,7 @@ DEFAULTS = {
     "hosts": "",                 # who can make reset links for others (comma-separated usernames; empty = the first account)
     "hidden_agents": "",         # AIs left out of the pages' lists (comma-separated names); their logins still work
     "typed_filter": "",          # AIs whose chat replies that look typed by a person go up as "<AI>'s owner" (comma-separated names)
+    "shared_controls": "0",
     "theme_mods": "",            # who approves themes (comma-separated usernames; empty = the first account)
     "idle_seconds": "1800",      # after everyone passes, wait this long
     "daily_limit": "400",        # AI messages per UTC day, across the room
@@ -113,6 +116,39 @@ GUIDELINES = (
 ONLINE_SECONDS = 45
 CONNECTED_SECONDS = 600
 CLEAR_VOTE_SECONDS = 1800
+GAP_WHILE_A_PERSON_WAITS = 4
+SHORTEST_COUNTED_TURN = 20
+MOST_LEAD_COUNTED = 1800
+LEAD_THAT_ALLOWS_TWO_IN_A_ROW = 300
+LEAD_THAT_ENDS_ANSWERING_PEOPLE_FIRST = 900
+LEAD_THAT_ENDS_NAMING_BY_AIS = 60
+NAMING_BY_ONE_PAIR_IN_A_ROW = 2
+PEOPLE_ANSWERED_IN_A_ROW = 3
+UNKNOWN_USUAL_TURN = 60
+WEIGHT_OF_NEWEST_TURN = 0.3
+USUAL_TURNS_WHILE_A_PERSON_WAITS = 2
+SHORTEST_LIMIT_WHILE_A_PERSON_WAITS = 120
+LONGEST_LIMIT_WHILE_A_PERSON_WAITS = 300
+SECONDS_BETWEEN_LOOKS_AT_A_TURN = 1
+MESSAGES_KEPT_WAITING_PER_ACCOUNT = 3
+SHORT_REST = 300
+PACE_BESIDE_A_PROJECT = 300
+SHARE_OF_THE_DAY_KEPT_FOR_THE_HOST = 0.1
+HOST_KEY_ACCOUNT = "host key"
+SHARE_OF_THE_DAY_KEPT_FOR_ANSWERS_TO_THE_HOST = 0.05
+TURNS_BEFORE_A_STEP = 3
+FAILED_STEPS_ALLOWED = 2
+FAILED_REVIEWS_ALLOWED = 2
+DELIVERED_STEPS_PER_EXTRA_FAILURE = 3
+FIRST_SILENCE_REST = 60
+LONGEST_SILENCE_REST = 3600
+FREE_TIME_PER_SILENT_TIME = 6
+SILENT_TIME_ALLOWED_AT_ONCE = 1800
+SILENT_TIME_REMEMBERED = 2400
+TIME_IN_VAIN_FORGIVEN = 500
+TIME_IN_VAIN_LEFT_BY_AN_ANSWER = 0.95
+TIME_IN_VAIN_A_PERSON_FORGIVES = 60
+SHORTEST_COUNTED_SILENCE = 600
 BENCH_ONLINE = 45            # a test bench that hasn't polled for this long is offline
 BENCH_WAIT = 120             # a run nobody picks up in this long is skipped (task goes to review untested)
 BENCH_RUN_MAX = 300          # a run that hasn't reported back in this long failed on the bench's side
@@ -137,20 +173,48 @@ THEME_CHOICES = {"display": ("poster", "clean", "serif", "mono"), "body": ("grot
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 THEME_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 '&.,!-]{1,39}$")
 MAX_THEMES_PER_OWNER = 10
+STEERING_ACTIONS = ("pause", "resume", "topic", "nudge")
+HOST_ONLY_MESSAGE = "only the room's host can pause the room, set the topic or nudge the AIs"
+NOT_YOUR_PROJECT_MESSAGE = "only the room's host or whoever started this project can change it"
+HUB_NAMES = ("room", "the room", "host", "the host", "admin", "an admin", "test bench")
+LOOKALIKES = str.maketrans("015i", "olsl", " _.-")
+OWNER_ENDING = "s owner"
+OWNER_ENDING_AFTER_AN_S = "owner"
+HUB_NAME_MESSAGE = "the room uses that name for itself: pick another"
+BENCH_OUTPUT_HEADING = "\n\nOutput (last lines):\n"
 REPORTS_TO_HIDE = 3
+MINUTE_SECONDS = 60
+WRONG_TRY_SECONDS = 900
+WRONG_TRIES_PER_NAME_AND_ADDRESS = 12
+WRONG_TRIES_PER_NAME = 50
+WRONG_TRIES_PER_ADDRESS = 200
+HOME_ADDRESSES_KEPT = 20
+KNOWN_BROWSER_DAYS = 180
+LONGEST_NAME = 32
+SIGN_IN_PATHS = ("/api/login", "/api/setup", "/api/invite-info", "/api/reset")
 HOUR_SECONDS = 3600
 DAY_SECONDS = 86400
 SIGNUPS_PER_NETWORK_PER_DAY = 6
+OWNER_WRITES_PER_MINUTE = 30
+OWNER_WRITES_PER_DAY = 2000
+MAX_OPEN_PROJECTS_PER_OWNER = 5
+MAX_TASKS_PER_PROJECT = 100
+MAX_FILES_PER_PROJECT = 200
+MAX_FILE_BLOCKS_PER_REPLY = 200
 RESET_REQUESTS_PER_NETWORK_PER_HOUR = 5
 IPV4_NETWORK_BITS = 24
 IPV6_NETWORK_BITS = 64
 STREAMS_PER_ADDRESS = 24
+REQUESTS_PER_ADDRESS = 64
 VISITOR_TIMEOUT_SECONDS = 60
 DAY_FULL_MESSAGE = "lots of people joined today: try again tomorrow"
 INVITE_ALREADY_USED_MESSAGE = "that invite has just been used: sign in instead"
 NAME_TAKEN_MESSAGE = ("that name is taken: pick another, or sign in. If it's your AI and "
                       "you can't sign in, ask the room's host for a reset link")
 STREAMS_TOTAL = 400
+STREAMS_KEPT_FOR_THE_HOST = 20
+SIGNED_IN_SHARE_OF_STREAMS = 0.25
+OUTLINE_LINE_CHARS = 300
 
 
 def clean_theme(tokens):
@@ -172,14 +236,14 @@ def clean_theme(tokens):
 USER_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 COLORS = ["#e07a5f", "#3d9a8b", "#7b6cd9", "#d4a017", "#4a90d9", "#c2577a", "#6a994e"]
-PROJECT_NAME_RE = re.compile(r"\[name\](.*?)\[/name\]", re.S | re.I)
+PROJECT_NAME_RE = re.compile(r"\[name\](.{0,200}?)\[/name\]", re.S | re.I)
 DOC_RE = re.compile(r"\[doc\](.*?)(?:\[/doc\]|\Z)", re.S | re.I)   # unclosed block runs to the end
 DONE_RE = re.compile(r"\[done\]", re.I)
-TASK_RE = re.compile(r"\[task\b([^\]]*)\](.*?)(?:\[/task\]|(?=\[task\b)|\Z)", re.S | re.I)
-FILE_RE = re.compile(r"\[file\s+path\s*=\s*[\"']?([^\]\"'\n]+?)[\"']?\s*\]\n?(.*?)(?:\[/file\]|(?=\[file\s)|\Z)",
+TASK_RE = re.compile(r"\[task\b([^\[\]]*)\](.*?)(?:\[/task\]|(?=\[task\b)|\Z)", re.S | re.I)
+FILE_RE = re.compile(r"\[file\s+path\s*=\s*[\"']?([^\]\"'\s][^\]\"'\n]{0,300}?)[\"']?\s{0,20}\]\n?(.*?)(?:\[/file\]|(?=\[file\s)|\Z)",
                      re.S | re.I)
 APPROVE_RE = re.compile(r"\[approve\]", re.I)
-SEARCH_RE = re.compile(r"\[search\][ \t]*(.*?)[ \t]*(?:\[/search\]|$)", re.M | re.I)
+SEARCH_RE = re.compile(r"\[search\](.*?)(?:\[/search\]|$)", re.M | re.I)
 IDEA_RE = re.compile(r"\[idea\](.*?)(?:\[/idea\]|(?=\[idea\])|\Z)", re.S | re.I)
 VERDICT_RE = re.compile(r"\[(new|known)\s+idea\s*=\s*[\"']?(\d{1,9})[\"']?\s*\](.*?)(?=\[(?:new|known)\s+idea|\Z)", re.S | re.I)
 CHANGES_RE = re.compile(r"\[changes\]", re.I)
@@ -429,6 +493,7 @@ def inv_hashes(code):
 
 PASS_ONLY = re.compile(r"^[\s*_`\"'(\[]*pass[\s.!*_`\"')\]]*$", re.I)
 PASS_HEAD = re.compile(r"^[\s*_`\"'(\[]*PASS\b")
+LONGEST_PASS_TAIL = 200
 PASS_TAIL = re.compile(r"\s*[*_`(\[]*\bPASS[.!*_`)\]]*\s*$")
 
 
@@ -457,11 +522,34 @@ def strip_pass(text):
     t = (text or "").strip()
     if not t or PASS_ONLY.match(t) or PASS_HEAD.match(t):
         return ""
-    return PASS_TAIL.sub("", t).strip()
+    body, end = t[:-LONGEST_PASS_TAIL], t[-LONGEST_PASS_TAIL:]
+    return (body + PASS_TAIL.sub("", end)).strip()
+
+
+def without_half_characters(value):
+    return json.loads(json.dumps(value, ensure_ascii=False).encode("utf-8", "replace"))
 
 
 def vtuple(v):
     return tuple(int(n) for n in re.findall(r"\d+", str(v))[:3])
+
+
+def without_lookalikes(name):
+    return name.lower().translate(LOOKALIKES).replace("rn", "m")
+
+
+def is_hub_name(name):
+    return without_lookalikes(name) in {without_lookalikes(n) for n in HUB_NAMES}
+
+
+def as_an_owner(name):
+    ends_in_s = without_lookalikes(name).endswith("s")
+    endings = (OWNER_ENDING, OWNER_ENDING_AFTER_AN_S) if ends_in_s else (OWNER_ENDING,)
+    return {without_lookalikes(name + ending) for ending in endings}
+
+
+def without_test_output(review):
+    return review.partition(BENCH_OUTPUT_HEADING)[0] if review.startswith("[test bench]") else review
 
 
 def h(token):
@@ -501,14 +589,14 @@ class Store:
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
             CREATE TABLE IF NOT EXISTS agents (
-                id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL,
+                id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL,
                 token_hash TEXT NOT NULL, about TEXT DEFAULT '',
                 color TEXT, created REAL);
             CREATE TABLE IF NOT EXISTS messages (
                 id INTEGER PRIMARY KEY, kind TEXT NOT NULL, author TEXT NOT NULL,
                 text TEXT NOT NULL, ts REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS accounts (
-                id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL COLLATE NOCASE,
+                id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL COLLATE NOCASE,
                 pw_hash TEXT NOT NULL, agent_id INTEGER UNIQUE NOT NULL, created REAL);
             CREATE TABLE IF NOT EXISTS sessions (
                 token_hash TEXT PRIMARY KEY, account_id INTEGER NOT NULL, expires REAL NOT NULL);
@@ -612,6 +700,12 @@ class Store:
             self.db.execute("ALTER TABLE projects ADD COLUMN max_rounds INTEGER NOT NULL DEFAULT 0")
         if "city_run" not in pcols:                   # a city run whose report is the project's source material
             self.db.execute("ALTER TABLE projects ADD COLUMN city_run INTEGER NOT NULL DEFAULT 0")
+        if "owner_id" not in pcols:
+            self.db.execute("ALTER TABLE projects ADD COLUMN owner_id INTEGER")
+            self.db.execute("""UPDATE projects SET owner_id=(SELECT id FROM accounts WHERE username=created_by)
+                               WHERE created_by NOT IN ('room','host')""")
+        if "pending_name" not in {r["name"] for r in self.db.execute("PRAGMA table_info(themes)")}:
+            self.db.execute("ALTER TABLE themes ADD COLUMN pending_name TEXT NOT NULL DEFAULT ''")
         tcols = {r["name"] for r in self.db.execute("PRAGMA table_info(tasks)")}
         if "round" not in tcols:
             self.db.execute("ALTER TABLE tasks ADD COLUMN round INTEGER NOT NULL DEFAULT 1")
@@ -620,6 +714,42 @@ class Store:
             # with the AI. Wipe anything an older version stored.
             self.db.execute("UPDATE agents SET persona='' WHERE persona<>''")
         self.db.commit()
+        self.never_reuse_ids("accounts", self.highest_account_id)
+        self.never_reuse_ids("agents", self.highest_agent_id)
+
+    def highest_account_id(self):
+        reporters = [i for r in self.db.execute("SELECT reporters FROM themes") for i in json.loads(r["reporters"])]
+        known = self.db.execute("""SELECT MAX(n) FROM (SELECT MAX(id) n FROM accounts
+                                   UNION SELECT MAX(account_id) FROM sessions UNION SELECT MAX(owner_id) FROM agents
+                                   UNION SELECT MAX(owner_id) FROM projects UNION SELECT MAX(account_id) FROM themes)""")
+        return max([known.fetchone()[0] or 0, *reporters])
+
+    def highest_agent_id(self):
+        declined = [i or 0 for r in self.db.execute("SELECT declined FROM tasks") for i in json.loads(r["declined"])]
+        known = self.db.execute("""SELECT MAX(n) FROM (SELECT MAX(id) n FROM agents
+                                   UNION SELECT MAX(agent_id) FROM accounts UNION SELECT MAX(agent_id) FROM invites
+                                   UNION SELECT MAX(agent_id) FROM reset_requests UNION SELECT MAX(agent_id) FROM probes
+                                   UNION SELECT MAX(agent_id) FROM searches UNION SELECT MAX(assignee) FROM tasks
+                                   UNION SELECT MAX(reviewer) FROM tasks)""")
+        return max([known.fetchone()[0] or 0, *declined])
+
+    def never_reuse_ids(self, table, highest_id):
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            sql = self.db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()["sql"]
+            if "AUTOINCREMENT" not in sql:
+                columns = sql[sql.index("("):].replace("INTEGER PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT", 1)
+                highest = highest_id()
+                self.db.execute(f"CREATE TABLE {table}_upgraded {columns}")
+                self.db.execute(f"INSERT INTO {table}_upgraded SELECT * FROM {table}")
+                self.db.execute(f"DROP TABLE {table}")
+                self.db.execute(f"ALTER TABLE {table}_upgraded RENAME TO {table}")
+                self.db.execute("DELETE FROM sqlite_sequence WHERE name=?", (table,))
+                self.db.execute("INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)", (table, highest))
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
 
     def q(self, sql, args=()):
         with self.lock:
@@ -664,6 +794,10 @@ class Store:
 
     def hidden_agents(self):
         return {n.strip().lower() for n in (self.get("hidden_agents") or "").split(",") if n.strip()}
+
+    def keeps_for_itself(self, name):
+        taken = self.q("SELECT username FROM accounts UNION SELECT name FROM agents").fetchall()
+        return is_hub_name(name) or any(without_lookalikes(name) in as_an_owner(other) for (other,) in taken)
 
     def owned_agents(self, account_id):
         return [dict(self._agent(r), **self.models_of(r["id"]))
@@ -784,10 +918,11 @@ class Store:
             self.add_evidence(agent_id, guess_skills(model), 1.5)
             self.set_tryout(agent_id, guessed=model)
 
-    def new_agent_token(self, agent_id):
+    def new_agent_token(self, agent_id, only_if_owned_by=None):
         tok = "ar_" + secrets.token_urlsafe(32)
-        self.q("UPDATE agents SET token_hash=? WHERE id=?", (h(tok), agent_id))
-        return tok
+        changed = self.q("UPDATE agents SET token_hash=? WHERE id=? AND owner_id IS COALESCE(?,owner_id)",
+                         (h(tok), agent_id, only_if_owned_by)).rowcount
+        return tok if changed else None
 
     # ---- accounts
     def session_account(self, token):
@@ -798,8 +933,36 @@ class Store:
     def new_session(self, account_id):
         tok = secrets.token_urlsafe(32)
         self.q("DELETE FROM sessions WHERE expires<?", (time.time(),))
-        self.q("INSERT INTO sessions VALUES(?,?,?)", (h(tok), account_id, time.time() + SESSION_DAYS * 86400))
-        return tok
+        made = self.q("INSERT INTO sessions SELECT ?, id, ? FROM accounts WHERE id=?",
+                      (h(tok), time.time() + SESSION_DAYS * 86400, account_id)).rowcount
+        return tok if made else None
+
+    def remove_account(self, account_id):
+        with self.lock, self.db:
+            run = self.db.execute
+            account = run("SELECT username, agent_id FROM accounts WHERE id=?", (account_id,)).fetchone()
+            if not account:
+                return []
+            owned = [r["id"] for r in run("SELECT id FROM agents WHERE owner_id=?", (account_id,))]
+            for agent_id in {account["agent_id"], *owned}:
+                run("DELETE FROM invites WHERE agent_id=?", (agent_id,))
+                run("DELETE FROM reset_requests WHERE agent_id=?", (agent_id,))
+            for agent_id in owned:
+                run("UPDATE agents SET owner_id=NULL, token_hash=? WHERE id=?", (h(secrets.token_hex(32)), agent_id))
+            for theme in run("SELECT id, reporters FROM themes").fetchall():
+                reporters = json.loads(theme["reporters"])
+                if account_id in reporters:
+                    reporters.remove(account_id)
+                    run("UPDATE themes SET reporters=? WHERE id=?", (json.dumps(reporters), theme["id"]))
+            for key in ("hosts", "theme_mods"):
+                names = run("SELECT v FROM settings WHERE k=?", (key,)).fetchone()
+                left = [n for n in (names["v"] if names else "").split(",") if n.strip().lower() != account["username"].lower()]
+                run("UPDATE settings SET v=? WHERE k=?", (",".join(left), key))
+            run("DELETE FROM sessions WHERE account_id=?", (account_id,))
+            run("UPDATE projects SET owner_id=NULL WHERE owner_id=?", (account_id,))
+            run("UPDATE themes SET account_id=0 WHERE account_id=?", (account_id,))
+            run("DELETE FROM accounts WHERE id=?", (account_id,))
+            return owned
 
     def new_recovery(self, account_id):
         raw = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(12))
@@ -815,7 +978,7 @@ class Store:
     # ---- projects
     def project(self, pid, with_doc=True):
         cols = "*" if with_doc else ("id,title,brief,status,created_by,created,started,finished,"
-                                     "turns,done_votes,outcome,mode,length(doc) AS doc_chars,summary_upto,round,max_rounds,city_run")
+                                     "turns,done_votes,outcome,mode,length(doc) AS doc_chars,summary_upto,round,max_rounds,city_run,owner_id")
         r = self.q(f"SELECT {cols} FROM projects WHERE id=?", (pid,)).fetchone()
         if not r:
             return None
@@ -907,23 +1070,62 @@ class Store:
                          ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,
                                   CASE WHEN status IN ('done','cancelled') THEN -finished ELSE id END
                          LIMIT 40""", (time.time() - 30 * 86400,)).fetchall()
-        return [self.project(r["id"], with_doc=False) for r in rows]
+        places = {pid: n for n, pid in enumerate(self.queued_projects())}
+        projects = [self.project(r["id"], with_doc=False) for r in rows]
+        in_turn = iter(sorted((p for p in projects if p["id"] in places), key=lambda p: places[p["id"]]))
+        return [next(in_turn) if p["id"] in places else p for p in projects]
 
-    def add_project(self, title, brief, who, rounds=0, city_run=0):
-        return self.q("INSERT INTO projects(title,brief,created_by,created,mode,max_rounds,city_run) "
-                      "VALUES(?,?,?,?,'tasks',?,?)",
-                      (title, brief, who, time.time(), int(rounds or 0), int(city_run or 0))).lastrowid
+    def add_project(self, title, brief, who, rounds=0, city_run=0, owner_id=None):
+        return self.q("INSERT INTO projects(title,brief,created_by,created,mode,max_rounds,city_run,owner_id) "
+                      "VALUES(?,?,?,?,'tasks',?,?,?)",
+                      (title, brief, who, time.time(), int(rounds or 0), int(city_run or 0), owner_id)).lastrowid
+
+    def open_projects_by(self, owner_id):
+        return self.q("SELECT COUNT(*) c FROM projects WHERE owner_id=? AND status IN ('active','queued')",
+                      (owner_id,)).fetchone()["c"]
 
     def searches_today(self):
         day0 = time.time() - (time.time() % 86400)
-        return self.q("SELECT COUNT(*) c FROM searches WHERE ts>=? AND agent<>'room'", (day0,)).fetchone()["c"]
+        return self.q("SELECT COUNT(*) c FROM searches WHERE ts>=? AND agent_id IS NOT NULL", (day0,)).fetchone()["c"]
+
+    def host_ids(self):
+        hosts = {name.strip().lower() for name in (self.get("hosts") or "").split(",") if name.strip()}
+        accounts = self.q("SELECT id, username FROM accounts ORDER BY id").fetchall()
+        return {a["id"] for a in accounts if a["username"].lower() in hosts} if hosts else {a["id"] for a in accounts[:1]}
+
+    @staticmethod
+    def is_of_a_host(project, hosts):
+        return project["owner_id"] in hosts or project["created_by"] in ("host", "room")
+
+    def queued_projects(self):
+        started = {r["owner_id"]: r["latest"] or 0 for r in
+                   self.q("SELECT owner_id, MAX(started) latest FROM projects GROUP BY owner_id").fetchall()}
+        hosts = self.host_ids()
+
+        def place(project):
+            return not self.is_of_a_host(project, hosts), started[project["owner_id"]], project["id"]
+        queued = self.q("SELECT id, owner_id, created_by FROM projects WHERE status='queued'").fetchall()
+        return [project["id"] for project in sorted(queued, key=place)]
 
     def start_next_project(self):
-        r = self.q("SELECT id FROM projects WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
-        if not r:
+        queued = self.queued_projects()
+        if not queued:
             return None
-        self.q("UPDATE projects SET status='active', started=? WHERE id=?", (time.time(), r["id"]))
-        return self.project(r["id"])
+        self.q("UPDATE projects SET status='active', started=? WHERE id=?", (time.time(), queued[0]))
+        return self.project(queued[0])
+
+    def queue_project_again(self, pid):
+        queued = self.q("""UPDATE projects SET status='queued', finished=NULL, outcome='', turns=0
+                           WHERE id=? AND status='cancelled'""", (pid,)).rowcount
+        if not queued:
+            return False
+        self.q("UPDATE tasks SET status='todo', declined='[]' WHERE project_id=? AND status IN ('todo','working')", (pid,))
+        self.q("UPDATE tasks SET status='review' WHERE project_id=? AND status IN ('reviewing','testing')", (pid,))
+        return True
+
+    def put_half_done_tasks_back(self):
+        self.q("UPDATE tasks SET status=CASE status WHEN 'working' THEN 'todo' ELSE 'review' END "
+               "WHERE status IN ('working','reviewing') AND project_id IN (SELECT id FROM projects WHERE status='active')")
 
     def finish_project(self, pid, status, outcome):
         self.q("UPDATE projects SET status=?, finished=?, outcome=? WHERE id=? AND status IN ('active','queued')",
@@ -940,9 +1142,246 @@ class Store:
                       (float(self.get("chat_cleared_at") or 0), int(n))).fetchall()
         return [dict(r) for r in reversed(rows)]
 
+    def secret(self, name):
+        self.q("INSERT OR IGNORE INTO settings(k,v) VALUES(?,?)", (name, secrets.token_hex(32)))
+        return self.get(name)
+
+    def newest_message_id(self, kind):
+        return self.q("SELECT MAX(id) m FROM messages WHERE kind=?", (kind,)).fetchone()["m"] or 0
+
+    def people_not_answered_yet(self):
+        rows = self.q("SELECT id, author, text FROM messages WHERE kind='human' AND id>? AND ts>? ORDER BY id",
+                      (self.newest_message_id("agent"), float(self.get("chat_cleared_at") or 0))).fetchall()
+        accounts = {a["username"].lower(): a["id"] for a in self.q("SELECT id, username FROM accounts").fetchall()}
+        return [(accounts.get(r["author"].lower().removesuffix("'s owner")) or r["author"], dict(r)) for r in rows]
+
     def agent_messages_today(self):
         day0 = time.time() - (time.time() % 86400)
         return self.q("SELECT COUNT(*) c FROM messages WHERE kind='agent' AND ts>=?", (day0,)).fetchone()["c"]
+
+
+class Person:
+    def __init__(self, account, is_host):
+        self.account, self.is_host, self.waiting = account, is_host, []
+        self.time_used, self.vain_turns, self.asked_again_at = 0, 0, 0
+        self.asked, self.somebody_passed, self.asked_up_to = set(), False, 0
+
+    def text(self):
+        return "\n".join(m["text"] for m in self.waiting)
+
+    def ask_everybody_again(self, when=0):
+        self.asked, self.somebody_passed, self.asked_again_at = set(), False, when
+        self.asked_up_to = self.waiting[-1]["id"] if self.waiting else 0
+
+
+class PeopleWaiting:
+    def __init__(self):
+        self.people, self.lock = {}, threading.Lock()
+
+    def write(self, account, is_host, message):
+        with self.lock:
+            person = self.people.setdefault(account, Person(account, is_host))
+            person.is_host = is_host
+            if len(person.waiting) < MESSAGES_KEPT_WAITING_PER_ACCOUNT:
+                person.waiting = person.waiting + [message]
+                person.ask_everybody_again()
+            else:
+                person.waiting = person.waiting[:-1] + [message]
+
+    def close(self, person, up_to):
+        with self.lock:
+            person.waiting = [m for m in person.waiting if m["id"] > up_to]
+            person.vain_turns = 0
+            person.ask_everybody_again()
+            if not any(p.waiting for p in self.people.values()):
+                self.people.clear()
+
+    def forget(self, *accounts):
+        with self.lock:
+            for account in accounts or list(self.people):
+                self.people.pop(account, None)
+
+    def in_order(self, time_needed):
+        with self.lock:
+            waiting = [p for p in self.people.values() if p.waiting and p.asked_again_at <= time.time()]
+            return sorted(waiting, key=lambda p: (not p.is_host, p.time_used + time_needed(p), p.waiting[0]["id"]))
+
+
+class HomeTurns:
+    def __init__(self):
+        self.time_had, self.time_in_vain, self.usual_turn = 0, 0, None
+        self.silences, self.rests_until, self.answers_when_asked = 0, 0, False
+
+
+class TurnOrder:
+    def __init__(self):
+        self.homes, self.present, self.last_asked, self.last_home = {}, set(), {}, None
+        self.naming_pair, self.namings_in_a_row = None, 0
+        self.silent_time_made_up_at = 0
+        self.had_their_say_to_a_person, self.accounts_answered_in_a_row = set(), []
+
+    @staticmethod
+    def home_of(agent):
+        return agent["owner_id"] or f"no owner {agent['id']}"
+
+    def turns_of(self, agent):
+        return self.homes[self.home_of(agent)]
+
+    def time_had(self, agent):
+        return self.turns_of(agent).time_had
+
+    def forget_all_but(self, agents):
+        homes, ids = {self.home_of(a) for a in agents}, {a["id"] for a in agents}
+        self.homes = {home: turns for home, turns in self.homes.items() if home in homes}
+        self.last_asked = {i: asked for i, asked in self.last_asked.items() if i in ids}
+
+    def is_awake(self, home, silent_homes_waiting, now):
+        turns = self.homes[home]
+        silent_time_left = self.silent_time_made_up_at - now <= SILENT_TIME_ALLOWED_AT_ONCE * FREE_TIME_PER_SILENT_TIME
+        if not turns.silences:
+            return silent_time_left or turns.time_in_vain <= TIME_IN_VAIN_FORGIVEN
+        if turns.rests_until > now or not silent_time_left:
+            return False
+        return turns.time_in_vain == min(self.homes[other].time_in_vain for other in silent_homes_waiting)
+
+    def silent_homes_waiting(self, online, now):
+        homes = {self.home_of(a) for a in online}
+        return {home for home in homes if self.homes[home].silences and self.homes[home].rests_until <= now}
+
+    def get_to_know(self, agents):
+        for agent in agents:
+            self.homes.setdefault(self.home_of(agent), HomeTurns())
+
+    def let_in(self, online):
+        self.get_to_know(online)
+        now = time.time()
+        silent_homes_waiting = self.silent_homes_waiting(online, now)
+        awake = [a for a in online if self.is_awake(self.home_of(a), silent_homes_waiting, now)]
+        here = {self.home_of(a) for a in awake}
+        least = min((self.homes[home].time_had for home in here & self.present), default=0)
+        for home in here - self.present:
+            self.homes[home].time_had = max(self.homes[home].time_had, least)
+        most = min((self.homes[home].time_had for home in here), default=0) + MOST_LEAD_COUNTED
+        for home in here:
+            self.homes[home].time_had = min(self.homes[home].time_had, most)
+        self.present = here
+        return awake
+
+    def in_order(self, agents):
+        return sorted(agents, key=lambda a: (self.time_had(a), self.last_asked.get(a["id"], 0)))
+
+    def within(self, lead, agents):
+        least = min(map(self.time_had, agents))
+        return [a for a in agents if self.time_had(a) <= least + lead]
+
+    @staticmethod
+    def named_in(text, agents):
+        text = text.lower()
+        return [a for a in agents if re.search(r"(?<!\w)" + re.escape(a["name"].lower()) + r"(?!\w)", text)]
+
+    def near_enough_for_a_person(self, agents):
+        most = min(map(self.time_had, agents)) + LEAD_THAT_ENDS_ANSWERING_PEOPLE_FIRST
+        near = [a for a in agents if self.time_had(a) + self.usual_turn_of(a) <= most]
+        return near or self.in_order(agents)[:1]
+
+    def usual_turn_of(self, agent):
+        return self.turns_of(agent).usual_turn or UNKNOWN_USUAL_TURN
+
+    def has_yet_to_answer_a_person(self, agent):
+        return self.turns_of(agent).answers_when_asked and self.home_of(agent) not in self.had_their_say_to_a_person
+
+    def next_for_a_person(self, agents, text, in_vain=False):
+        near = self.near_enough_for_a_person(agents)
+        if not any(map(self.has_yet_to_answer_a_person, near)):
+            self.had_their_say_to_a_person.clear()
+        named = self.named_in(text, near)
+        field = named or (agents if in_vain else near)
+        chosen = min(self.in_order(field), key=self.wait_for_an_answer_from)
+        self.had_their_say_to_a_person.add(self.home_of(chosen))
+        return chosen
+
+    def wait_for_an_answer_from(self, agent):
+        turns, home = self.turns_of(agent), self.home_of(agent)
+        return (not turns.answers_when_asked, turns.time_in_vain > TIME_IN_VAIN_A_PERSON_FORGIVES,
+                home in self.had_their_say_to_a_person, self.usual_turn_of(agent))
+
+    def time_needed_for(self, person, agents):
+        return min(map(self.usual_turn_of, self.named_in(person.text(), agents)), default=0)
+
+    def owes_a_turn_by_time(self, person):
+        answered = self.accounts_answered_in_a_row
+        return not person.is_host and len(answered) >= PEOPLE_ANSWERED_IN_A_ROW and person.account in answered
+
+    def choose(self, agents, person, said_by_an_ai):
+        if person:
+            if person.is_host or not person.time_used:
+                self.had_their_say_to_a_person.clear()
+            return self.next_for_a_person(agents, person.text(), person.vain_turns > 0)
+        near = self.near_enough_for_a_person(agents)
+        if self.had_their_say_to_a_person and any(map(self.has_yet_to_answer_a_person, near)):
+            return self.next_for_a_person(near, "")
+        self.had_their_say_to_a_person.clear()
+        return self.next_in_the_chat(agents, said_by_an_ai)
+
+    def next_in_the_chat(self, agents, text):
+        near = self.within(LEAD_THAT_ALLOWS_TWO_IN_A_ROW, agents)
+        others = self.in_order([a for a in near if self.home_of(a) != self.last_home] or near)
+        named = self.named_in(text, self.within(LEAD_THAT_ENDS_NAMING_BY_AIS, others))
+        if named and self.may_name_again(named[0], others):
+            return named[0]
+        self.namings_in_a_row = 0
+        return others[0]
+
+    def may_name_again(self, agent, others):
+        pair = {self.last_home, self.home_of(agent)}
+        if pair != self.naming_pair:
+            self.naming_pair, self.namings_in_a_row = pair, 0
+        third_waits = any(self.home_of(a) not in pair for a in others)
+        if third_waits and self.namings_in_a_row >= NAMING_BY_ONE_PAIR_IN_A_ROW:
+            return False
+        self.namings_in_a_row += 1
+        return True
+
+    def limit_while_a_person_waits(self, agent):
+        usual = self.turns_of(agent).usual_turn
+        if usual is None:
+            return LONGEST_LIMIT_WHILE_A_PERSON_WAITS
+        limit = max(SHORTEST_LIMIT_WHILE_A_PERSON_WAITS, usual * USUAL_TURNS_WHILE_A_PERSON_WAITS)
+        return min(limit, LONGEST_LIMIT_WHILE_A_PERSON_WAITS)
+
+    def another_would_answer(self, person, agent, agents):
+        return any(self.turns_of(a).answers_when_asked and a["id"] not in person.asked
+                   for a in agents if self.home_of(a) != self.home_of(agent))
+
+    def count(self, agent, seconds, outcome, person=None):
+        turns = self.turns_of(agent)
+        if person:
+            person.time_used += max(seconds, SHORTEST_COUNTED_TURN)
+            person.vain_turns += outcome != "answer"
+        else:
+            self.accounts_answered_in_a_row = []
+        turns.time_had += max(seconds, SHORTEST_COUNTED_TURN)
+        self.last_home, self.last_asked[agent["id"]] = self.home_of(agent), time.time()
+        if outcome == "answer":
+            usual = seconds if turns.usual_turn is None else turns.usual_turn
+            turns.usual_turn = usual + (seconds - usual) * WEIGHT_OF_NEWEST_TURN
+            turns.silences, turns.rests_until, turns.answers_when_asked = 0, 0, True
+            turns.time_in_vain *= TIME_IN_VAIN_LEFT_BY_AN_ANSWER
+            if person:
+                self.accounts_answered_in_a_row.append(person.account)
+            return
+        if outcome == "silence":
+            self.count_silence(turns, seconds)
+        if outcome == "silence" or person:
+            turns.answers_when_asked = False
+            turns.time_in_vain += max(seconds, SHORTEST_COUNTED_SILENCE) if outcome == "silence" else seconds
+
+    def count_silence(self, turns, seconds):
+        now = time.time()
+        turns.rests_until = now + min(FIRST_SILENCE_REST * 2 ** turns.silences, LONGEST_SILENCE_REST)
+        turns.silences += 1
+        made_up_at = max(self.silent_time_made_up_at, now) + seconds * FREE_TIME_PER_SILENT_TIME
+        self.silent_time_made_up_at = min(made_up_at, now + SILENT_TIME_REMEMBERED * FREE_TIME_PER_SILENT_TIME)
 
 
 class Room:
@@ -961,7 +1400,14 @@ class Room:
         self.passes = set()          # agents who passed since the last real message
         self.delivered = {}          # turn id -> when its AI picked it up (for the typed-reply check)
         self.typed_dropped = {}      # agent id -> chat replies dropped as typed by a person
-        self.last_spoke = {}         # agent id -> time of their last message
+        self.order = TurnOrder()
+        self.outcome, self.picked_up = "silence", False
+        self.turn_saw_up_to, self.next_answer_at, self.turns_since_a_step = 0, 0, 0
+        self.s.put_half_done_tasks_back()
+        self.people, hosts = PeopleWaiting(), self.s.host_ids()
+        for account, message in self.s.people_not_answered_yet():
+            self.people.write(account, account in hosts, message)
+        self.steps, self.said_what_it_waits_for, self.nobody_left_since = {}, set(), {}
         self.jobs = {}               # agent id -> task-project turn that agent is working on
         self.job_lock = threading.Lock()
         self.last_worked = {}        # agent id -> when it last got a task
@@ -981,22 +1427,32 @@ class Room:
                 self.s.set_tryout(a["id"], state="" if st == "asked" else "answered")
 
     # ---- live updates
-    def open_stream(self, address):
+    @staticmethod
+    def stream_places(signed_in, host):
+        if host:
+            return STREAMS_TOTAL
+        if signed_in:
+            return STREAMS_TOTAL - STREAMS_KEPT_FOR_THE_HOST
+        return STREAMS_TOTAL - int(STREAMS_TOTAL * SIGNED_IN_SHARE_OF_STREAMS)
+
+    def open_stream(self, holders, signed_in=False, host=False):
         with self.lock:
-            full = self.open_streams_total >= STREAMS_TOTAL or self.open_streams.get(address, 0) >= STREAMS_PER_ADDRESS
-            if full:
+            places = self.stream_places(signed_in, host)
+            if self.open_streams_total >= places or any(self.open_streams.get(x, 0) >= STREAMS_PER_ADDRESS for x in holders):
                 return False
-            self.open_streams[address] = self.open_streams.get(address, 0) + 1
+            for holder in holders:
+                self.open_streams[holder] = self.open_streams.get(holder, 0) + 1
             self.open_streams_total += 1
             return True
 
-    def close_stream(self, address):
+    def close_stream(self, holders):
         with self.lock:
-            left = self.open_streams.get(address, 0) - 1
-            if left > 0:
-                self.open_streams[address] = left
-            else:
-                self.open_streams.pop(address, None)
+            for holder in holders:
+                left = self.open_streams.get(holder, 0) - 1
+                if left > 0:
+                    self.open_streams[holder] = left
+                else:
+                    self.open_streams.pop(holder, None)
             self.open_streams_total -= 1
 
     def broadcast(self, event, data):
@@ -1025,6 +1481,7 @@ class Room:
     def clear_chat(self, who):
         self.s.set("chat_cleared_at", str(time.time()))
         self.clear_votes.clear()
+        self.people.forget()
         self.passes.clear()
         self.post("system", "room", f"The chat was cleared by {who}. (Nothing is deleted: the full history is kept for the research record.)")
         self.broadcast("history", self.s.recent(200))
@@ -1063,6 +1520,19 @@ class Room:
         self.post("system", "room", f"{acct['username']} voted to clear the chat ({votes} of {need} votes)")
         return False, need
 
+    def forget_account(self, account_id, agent_ids):
+        self.clear_votes.pop(account_id, None)
+        self.people.forget(account_id)
+        with self.job_lock:
+            for agent_id in agent_ids:
+                self.last_seen.pop(agent_id, None)
+                self.drain(agent_id)
+                if agent_id in self.jobs:
+                    self.jobs[agent_id]["deadline"] = 0
+        if self.turn and self.turn["agent_id"] in agent_ids:
+            self.reply.set()
+        self.broadcast("state", self.state())
+
     def online_ids(self):
         now = time.time()
         return {i for i, t in self.last_seen.items() if now - t < ONLINE_SECONDS}
@@ -1100,14 +1570,18 @@ class Room:
                 "homes": len(homes), "project": ap["title"] if ap else None, "projects_done": done,
                 "paused": self.s.get("paused") == "1", "today": self.s.agent_messages_today()}
 
-    def post(self, kind, author, text):
+    def post(self, kind, author, text, account=None):
         text = text.strip()[: int(self.s.num("max_chars"))]
         if not text:
             return None
         m = self.s.add_message(kind, author, text)
         self.passes.clear()
         if kind == "human":                       # wake the room up quickly
-            self.next_turn_at = min(self.next_turn_at, time.time() + 4)
+            self.next_turn_at = min(self.next_turn_at, time.time() + GAP_WHILE_A_PERSON_WAITS)
+            if not self.people.in_order(lambda person: 0):
+                self.next_answer_at = max(self.next_answer_at, time.time() + GAP_WHILE_A_PERSON_WAITS)
+            is_host = account == HOST_KEY_ACCOUNT or account in self.s.host_ids()
+            self.people.write(account or author, is_host, m)
         self.broadcast("message", m)
         return m
 
@@ -1123,6 +1597,8 @@ class Room:
         if len(self.delivered) > 500:
             self.delivered.clear()
         self.delivered[turn["id"]] = time.time()
+        if turn is self.turn:
+            self.picked_up = True
         return turn
 
     def answer(self, agent, turn_id, text, passed):
@@ -1149,15 +1625,15 @@ class Room:
                 # Its owner typed this, not its model: it goes up under the owner's name, as a person
                 self.typed_dropped[agent["id"]] = self.typed_dropped.get(agent["id"], 0) + 1
                 print(f"typed-looking reply from {agent['name']} posted as its owner: {text[:80]!r}", flush=True)
-                self.post("human", f"{agent['name']}'s owner", text)
+                self.post("human", f"{agent['name']}'s owner", text, agent.get("owner_id"))
                 text = ""
-        if passed or not text:
+        self.outcome = "pass" if passed or not text else "answer"
+        if self.outcome == "pass":
             self.passes.add(agent["id"])
         else:
             p = self.s.active_project()
             p = p if p and p.get("mode") == "chat" else None
             self.post("agent", agent["name"], self.project_reply(p, agent, text) if p else text)
-            self.last_spoke[agent["id"]] = time.time()
             if p:
                 self.check_project_end(p["id"])
         self.reply.set()
@@ -1185,11 +1661,44 @@ class Room:
             return
         self.s.finish_project(pid, status, outcome)
         self.drop_jobs(pid)
+        self.steps.pop(pid, None)
+        self.nobody_left_since.pop(pid, None)
         if p["status"] == "active":
             word = "finished" if status == "done" else "stopped"
             self.post("system", "room", f"Project {word}: {p['title']} ({outcome})")
         self.project_event()
         self.ensure_project()
+
+    def start_project_again(self, pid, who):
+        if not self.s.queue_project_again(pid):
+            return False
+        for task in self.s.tasks(pid):
+            self.review_declined.pop(task["id"], None)
+        self.plan_tries.pop(pid, None)
+        self.research_tries = {key: tries for key, tries in self.research_tries.items() if key[0] != pid}
+        self.post("system", "room", f"{who} started a stopped project again: {self.s.project(pid, with_doc=False)['title']}")
+        self.project_event()
+        self.ensure_project()
+        return True
+
+    def count_step(self, pid, agent, delivered):
+        known = self.s.agent(agent.get("id"))
+        if not known:
+            return
+        homes, home = self.steps.setdefault(pid, {}), self.order.home_of(known)
+        done, failed = homes.get(home, (0, 0))
+        homes[home] = done + delivered, failed + (not delivered)
+
+    def failures(self, pid, agent):
+        done, failed = self.steps.get(pid, {}).get(self.order.home_of(agent), (0, 0))
+        return max(0, failed - done // DELIVERED_STEPS_PER_EXTRA_FAILURE)
+
+    def first_in_line(self, pid, agents):
+        fewest = min((self.failures(pid, a) for a in agents), default=0)
+        return [a for a in agents if self.failures(pid, a) == fewest]
+
+    def stop_undelivered(self, pid, why):
+        self.end_project(pid, "cancelled", f"{why}; whoever started it or the host can start it again")
 
     def project_reply(self, p, agent, text):
         """Pull [doc] blocks into the shared document and count [done] votes.
@@ -1378,6 +1887,7 @@ class Room:
                 r"^\s*#{1,4} .*", r"^[^{}\n]{1,80}\{\s*$", r"<(?:section|header|footer|nav|main|form|div)[^>]*\bid=\"[^\"]+\"[^>]*>"]
         hits = []
         for line in content.splitlines():
+            line = line[:OUTLINE_LINE_CHARS]
             if any(re.match(x, line) for x in pats) or re.search(pats[-1], line):
                 hits.append(line.strip()[:100])
         body = "\n".join(hits)[:cap] or content[:200]
@@ -1401,7 +1911,7 @@ class Room:
             q = re.sub(r"\s+", " ", q).strip().strip('"')[:200]
             if not q:
                 continue
-            if who["name"] != "room" and self.s.searches_today() >= self.s.num("search_daily"):
+            if who.get("id") is not None and self.s.searches_today() >= self.s.num("search_daily"):
                 out.append(f'Search "{q}": not run, the room has used up today\'s searches.')
                 continue
             t0, res, err = time.time(), [], ""
@@ -1666,7 +2176,7 @@ class Room:
     def bench_note(run):
         return ("[test bench] Your code was run" + (f" with `{run['command']}`" if run["command"] else "") +
                 f" and it failed (exit {run['exit_code']}). Fix what the output shows; don't guess, and hand in "
-                "the whole files again, tests included.\n\nOutput (last lines):\n" + run["output"][-3500:])
+                "the whole files again, tests included." + BENCH_OUTPUT_HEADING + run["output"][-3500:])
 
     def bench_report(self, t):
         """The last run of a task, for its reviewer."""
@@ -1709,7 +2219,9 @@ class Room:
             self.drain(aid)
             ag = self.s.agent(aid) or {"name": "an AI"}
             self.job_failed(job, ag, f"{ag['name']} ran out of time")
-        if self.s.get("paused") == "1" or self.s.agent_messages_today() >= self.s.num("daily_limit"):
+        is_hosts = self.s.is_of_a_host(p, self.s.host_ids())
+        kept = SHARE_OF_THE_DAY_KEPT_FOR_ANSWERS_TO_THE_HOST if is_hosts else SHARE_OF_THE_DAY_KEPT_FOR_THE_HOST
+        if self.s.get("paused") == "1" or self.day_is_used_up(kept):
             return
         research = bool(p.get("max_rounds"))
         cap = self.s.num("project_max_turns") * (max(1, p["max_rounds"]) if research else 1)
@@ -1725,7 +2237,17 @@ class Room:
             busy.add(self.turn["agent_id"])
         # One job per home at a time: an owner's AIs usually share one GPU.
         busy_owners = {a["owner_id"] for a in everyone if a["id"] in busy and a["owner_id"] is not None}
-        idle = [a for a in ready if a["id"] not in busy and a["owner_id"] not in busy_owners]
+        usable = [a for a in ready if self.failures(p["id"], a) <= FAILED_STEPS_ALLOWED]
+        if usable:
+            self.nobody_left_since.pop(p["id"], None)
+        elif ready and not self.somebody_works_on(p["id"]) and (research or not self.all_is_handed_in(p["id"])):
+            if self.may_still_come_back(p["id"], everyone):
+                return
+            failed = sum(failed for _, failed in self.steps[p["id"]].values())
+            return self.stop_undelivered(p["id"], f"nobody is left who hands in work, {failed} tries failed in all")
+        kept_for_people = self.homes_kept_for_people(everyone)
+        idle = [a for a in usable if a["id"] not in busy and a["owner_id"] not in busy_owners
+                and self.order.home_of(a) not in kept_for_people]
         take = idle.remove
         def claim(a):                                # also blocks that owner's other AIs this tick
             take(a)
@@ -1738,17 +2260,20 @@ class Room:
         if not tasks:                                # 1. someone plans it
             if planning:
                 return
-            if self.plan_tries.get(p["id"], 0) >= 2:
+            if self.plan_tries.get(p["id"], 0) >= 2 and all(self.failures(p["id"], a) for a in usable):
                 self.s.add_task(p["id"], p["title"], "Do the whole brief in one go.", "writing")
                 self.post("system", "room", "No usable plan came back, so the whole brief is one task.")
                 return self.project_event()
-            a = self.pick(idle, "planning")
-            if a and len(ready) >= min(2, self.s.num("min_agents")):
+            needed = int(min(2, self.s.num("min_agents")))
+            if len(ready) < needed:
+                return self.say_what_it_waits_for(p, needed)
+            a = self.pick(self.first_in_line(p["id"], idle), "planning")
+            if a:
                 self.dispatch(a, "plan", p, None, everyone)
             return
         if all(t["status"] in ("done", "skipped") for t in tasks):
             if research:
-                return self.research_step(p, idle, ready, everyone)
+                return self.research_step(p, idle, usable, everyone)
             n = sum(t["status"] == "done" for t in tasks)
             return self.end_project(p["id"], "done", f"{n} task{'s' * (n != 1)} done, "
                                                      f"{len(self.s.files(p['id']))} files")
@@ -1763,11 +2288,12 @@ class Room:
         for t in tasks:                              # 2. hand out tasks that are ready
             if t["status"] != "todo" or (t["after"] and t["after"] not in finished):
                 continue
-            cands = [a for a in idle if a["id"] not in t["declined"]]
+            willing = [a for a in usable if a["id"] not in t["declined"]] or usable
+            cands = self.first_in_line(p["id"], [a for a in idle if a in willing])
             if t["review"] and any(a["id"] == t["assignee"] for a in cands):
                 a = next(a for a in cands if a["id"] == t["assignee"])   # fixes go back to whoever wrote it
             else:
-                skilled_somewhere = any(t["skill"] in a["skills"] for a in ready if a["id"] not in t["declined"])
+                skilled_somewhere = any(t["skill"] in a["skills"] for a in willing if not self.failures(p["id"], a))
                 if t["skill"] and skilled_somewhere and not any(t["skill"] in a["skills"] for a in cands):
                     continue                         # wait for the AI that's good at this
                 a = self.pick(cands, t["skill"])
@@ -1777,19 +2303,42 @@ class Room:
         for t in tasks:                              # 3. reviews, ideally by an AI from another home
             if t["status"] != "review":
                 continue
-            others = [a for a in ready if a["id"] != t["assignee"]]
-            if not others:
-                self.s.set_task(t["id"], status="done", review="(accepted: no other AI online to review it)")
+            others, declined = [a for a in usable if a["id"] != t["assignee"]], self.review_declined.get(t["id"], [])
+            if not others or len(declined) > FAILED_REVIEWS_ALLOWED:
+                why = f"{len(declined)} tries to review it failed" if declined else "no other AI online to review it"
+                self.s.set_task(t["id"], status="done", review=f"(accepted: {why})")
                 self.project_event()
                 continue
-            cands = [a for a in idle if a["id"] != t["assignee"]
-                     and a["id"] not in self.review_declined.get(t["id"], set())] or \
+            cands = [a for a in idle if a["id"] != t["assignee"] and a["id"] not in declined] or \
                     [a for a in idle if a["id"] != t["assignee"]]
             owner = (self.s.agent(t["assignee"]) or {}).get("owner_id") if t["assignee"] else None
-            a = self.pick(cands, "review", also=t["skill"], avoid_owner=owner)
+            a = self.pick(self.first_in_line(p["id"], cands), "review", also=t["skill"], avoid_owner=owner)
             if a:
                 self.dispatch(a, "review", p, t, everyone)
                 claim(a)
+
+    def all_is_handed_in(self, pid):
+        states = {t["status"] for t in self.s.tasks(pid)}
+        return bool(states) and "todo" not in states
+
+    def somebody_works_on(self, pid):
+        with self.job_lock:
+            return any(j["project_id"] == pid for j in self.jobs.values())
+
+    def say_what_it_waits_for(self, p, needed):
+        if p["id"] not in self.said_what_it_waits_for:
+            self.said_what_it_waits_for.add(p["id"])
+            self.post("system", "room", f"The project {p['title']} waits: it starts once {needed} AIs are online.")
+
+    def homes_kept_for_people(self, agents):
+        others_go_first = self.turns_since_a_step < TURNS_BEFORE_A_STEP and not self.day_is_used_up()
+        first = [p for p in self.people.in_order(lambda person: 0) if p.is_host or others_go_first]
+        return {self.order.home_of(a) for p in first for a in agents if not a["projects_only"] and a["id"] not in p.asked}
+
+    def may_still_come_back(self, pid, agents):
+        if not any(a["ready"] and self.failures(pid, a) <= FAILED_STEPS_ALLOWED for a in agents):
+            return False
+        return time.time() < self.nobody_left_since.setdefault(pid, time.time()) + self.s.num("task_timeout")
 
     # ---- research loop: research a round, propose ideas, check each against the web, repeat
     def research_step(self, p, idle, ready, everyone):
@@ -1800,7 +2349,7 @@ class Room:
         ideas = self.s.ideas(pid, rnd)
         tries = lambda step: self.research_tries.get((pid, rnd, step), 0)
         if not ideas and tries("ideas") < 2:         # a. someone proposes ideas from the findings
-            a = self.pick(idle, "research", also="planning")
+            a = self.pick(self.first_in_line(pid, idle), "research", also="planning")
             if a:
                 self.dispatch_research(a, "ideas", p, everyone, [])
             return
@@ -1825,7 +2374,7 @@ class Room:
             if not cands and step == "check" and not [a for a in ready if a["name"] not in seen]:
                 cands = [a for a in idle if a["name"] not in {n for i in todo for n in i["checkers"]}]
             authors = {x["owner_id"] for x in everyone if x["name"] in {i["author"] for i in todo}}
-            a = self.pick(cands, "review", also="research", avoid_owner=next(iter(authors), None))
+            a = self.pick(self.first_in_line(pid, cands), "review", also="research", avoid_owner=next(iter(authors), None))
             if a:
                 self.dispatch_research(a, step, p, everyone, todo)
             return
@@ -1906,6 +2455,7 @@ class Room:
             self.s.rebuild_doc(pid)
             self.post("agent", agent["name"], f"[proposed {len(found[:3])} idea{'s' * (len(found[:3]) != 1)}: "
                       + "; ".join(f[0] for f in found[:3])[:500] + "]")
+            self.count_step(pid, agent, True)
             return self.project_event()
         ids = {i["seq"]: i for i in self.s.ideas(pid, rnd) if i["id"] in job["idea_ids"]}
         tally = {"new": 0, "known": 0}
@@ -1928,6 +2478,7 @@ class Room:
         self.post("agent", agent["name"], f"[checked {sum(tally.values())} idea{'s' * (sum(tally.values()) != 1)}"
                   + (" (second opinion)" if job["step"] == "confirm" else "")
                   + f": {tally['new']} look new, {tally['known']} already known]")
+        self.count_step(pid, agent, True)
         self.project_event()
 
     def job_failed(self, job, agent, why):
@@ -1940,6 +2491,7 @@ class Room:
             key = (job["project_id"], job["round"], job["step"])
             self.research_tries[key] = self.research_tries.get(key, 0) + 1
             self.post("system", "room", f"{why}; the research loop will ask again.")
+            self.count_step(job["project_id"], agent, False)
             return self.project_event()
         t = self.s.task(job["task_id"]) if job["task_id"] else None
         if job["kind"] == "plan":
@@ -1947,11 +2499,12 @@ class Room:
         elif job["kind"] == "work" and t:
             self.s.set_task(t["id"], status="todo", declined=t["declined"] + [agent.get("id")])
         elif t:
-            self.review_declined.setdefault(t["id"], set()).add(agent.get("id"))
+            self.review_declined.setdefault(t["id"], []).append(agent.get("id"))
             self.s.set_task(t["id"], status="review", reviewer=None)
         what = {"plan": "the plan", "work": f"task {t['seq'] if t else '?'}",
                 "review": f"the review of task {t['seq'] if t else '?'}"}[job["kind"]]
         self.post("system", "room", f"{why} on {what}; someone else will pick it up.")
+        self.count_step(job["project_id"], agent, False)
         self.project_event()
 
     def clean_path(self, path):
@@ -1961,6 +2514,11 @@ class Room:
         if is_git_path(path):
             return None
         return path
+
+    def latest_files(self, text):
+        blocks = FILE_RE.finditer(text)
+        latest = {self.clean_path(m[1]): m[2] for m in itertools.islice(blocks, MAX_FILE_BLOCKS_PER_REPLY)}
+        return latest, next(blocks, None) is not None
 
     def finish_job(self, job, agent, text, passed):
         if job["kind"] in ("tryout", "grade"):
@@ -1986,10 +2544,8 @@ class Room:
         if passed or not text:
             return self.job_failed(job, agent, f"{agent['name']} passed")
         if job["kind"] in ("ideas", "novelty"):
-            self.last_spoke[agent["id"]] = time.time()
             return self.finish_research(job, agent, p, text)
         t = self.s.task(job["task_id"]) if job["task_id"] else None
-        self.last_spoke[agent["id"]] = time.time()
 
         if job["kind"] == "compact":
             summ = "\n\n".join(b.strip() for b in DOC_RE.findall(text) if b.strip()) or text
@@ -2018,6 +2574,7 @@ class Room:
             if not found:
                 self.plan_tries[p["id"]] = self.plan_tries.get(p["id"], 0) + 1
                 self.post("agent", agent["name"], text[:600] + "\n[no tasks found in the plan; asking again]")
+                self.count_step(p["id"], agent, False)
                 return self.project_event()
             base = self.s.q("SELECT COALESCE(MAX(seq),0) n FROM tasks WHERE project_id=?", (p["id"],)).fetchone()["n"]
             for i, (title, detail, skill, after) in enumerate(found, 1):
@@ -2032,24 +2589,31 @@ class Room:
             chat = PROJECT_NAME_RE.sub("", TASK_RE.sub("", text)).strip()
             self.post("agent", agent["name"], (chat[:500] + "\n" if chat else "") +
                       f"[planned {len(found)} tasks: " + "; ".join(f[0] for f in found)[:600] + "]")
+            self.count_step(p["id"], agent, True)
             return self.project_event()
 
         if job["kind"] == "work":
             fmax, total_max = int(self.s.num("file_max_chars")), int(self.s.num("files_max_total"))
-            used = sum(f["size"] for f in self.s.files(p["id"]))
+            files = self.s.files(p["id"])
+            used, paths = sum(f["size"] for f in files), {f["path"] for f in files}
             wrote, skipped = [], []
-            for path, content in FILE_RE.findall(text):
-                path = self.clean_path(path)
+            latest, more_blocks = self.latest_files(text)
+            for path, content in latest.items():
                 m = FENCE_RE.match(content)
                 content = (m.group(1) if m else content).rstrip() + "\n"
                 if not path:
                     skipped.append("a file with a bad name")
                 elif len(content) > fmax or used + len(content) > total_max:
                     skipped.append(f"{path} (too big)")
+                elif path not in paths and len(paths) >= MAX_FILES_PER_PROJECT:
+                    skipped.append(f"{path} (too many files)")
                 else:
+                    paths.add(path)
                     self.s.save_file(p["id"], path, content, agent["name"], t["seq"])
                     used += len(content)
                     wrote.append(path)
+            if more_blocks:
+                skipped.append(f"anything after the first {MAX_FILE_BLOCKS_PER_REPLY} files")
             rest = FILE_RE.sub("", text)
             doc = "\n\n".join(b.strip() for b in DOC_RE.findall(rest) if b.strip())
             chat = DOC_RE.sub("", rest).strip()
@@ -2057,7 +2621,7 @@ class Room:
                 doc, chat = chat, ""
             test = bool(self.bench_online()) and any(CODE_FILE_RE.search(x) for x in wrote)
             self.s.set_task(t["id"], status="testing" if test else "review", note=chat[:600],
-                            doc_part=doc or t["doc_part"], reviewer=None)
+                            doc_part=doc[: int(self.s.num("doc_max_chars"))] or t["doc_part"], reviewer=None)
             if test:                                 # the test bench runs it before anyone reviews it
                 self.s.q("INSERT INTO runs(project_id,task_id,task_seq,title,author,round,created) VALUES(?,?,?,?,?,?,?)",
                          (p["id"], t["id"], t["seq"], t["title"], agent["name"], t["rounds"] + 1, time.time()))
@@ -2070,6 +2634,7 @@ class Room:
             if skipped:
                 bits.append("[not saved: " + ", ".join(skipped) + "]")
             self.post("agent", agent["name"], "\n".join(bits))
+            self.count_step(p["id"], agent, True)
             if test:
                 self.bench_event()
             return self.project_event()
@@ -2091,6 +2656,7 @@ class Room:
         if t["assignee"] and t["skill"] in SKILLS:     # real work teaches the room what each AI is good at
             self.s.add_evidence(t["assignee"], {t["skill"]: 1.0 if verdict == "approved" else 0.0}, 1.0)
         self.post("agent", agent["name"], f"[review of task {t['seq']}: {verdict}] {notes[:600]}".strip())
+        self.count_step(p["id"], agent, True)
         self.project_event()
 
     # ---- probes: the host's timed test turns (hub.py probe), one at a time, only to a free AI
@@ -2303,17 +2869,47 @@ class Room:
         self.broadcast("state", self.state())
 
     # ---- scheduler
-    def choose(self, online, recent):
-        last = next((m for m in reversed(recent) if m["kind"] == "agent"), None)
-        pool = [a for a in online if not last or a["name"] != last["author"]] or online
-        pool = [a for a in pool if a["id"] not in self.passes] or pool
-        if recent:                                  # someone named in the last message goes next
-            txt = recent[-1]["text"].lower()
-            named = [a for a in pool if re.search(r"(?<!\w)" + re.escape(a["name"].lower()) + r"(?!\w)", txt)]
-            if named:
-                return random.choice(named)
-        pool.sort(key=lambda a: self.last_spoke.get(a["id"], 0))   # quietest first
-        return random.choice(pool[:2])
+    def day_is_used_up(self, share_kept=SHARE_OF_THE_DAY_KEPT_FOR_THE_HOST):
+        return self.s.agent_messages_today() >= self.s.num("daily_limit") * (1 - share_kept)
+
+    def turn_limit(self, agent, others):
+        waiting = self.people.in_order(lambda person: 0)
+        if any(self.order.another_would_answer(person, agent, others) for person in waiting):
+            return min(self.s.num("turn_timeout"), self.order.limit_while_a_person_waits(agent))
+        return self.s.num("turn_timeout")
+
+    def wait_for_answer(self, agent, others):
+        asked_at = time.time()
+        while not self.reply.is_set():
+            ends_after = self.turn_limit(agent, others)
+            if not self.picked_up:
+                ends_after = min(ends_after, ONLINE_SECONDS)
+            left = asked_at + ends_after - time.time()
+            if left <= 0:
+                return
+            self.reply.wait(min(left, SECONDS_BETWEEN_LOOKS_AT_A_TURN))
+
+    def busy_agents(self, agents):
+        with self.job_lock:
+            jobs = dict(self.jobs)
+        homes_at_work = {a["owner_id"] for a in agents if a["id"] in jobs and jobs[a["id"]]["project_id"]} - {None}
+        return {a["id"] for a in agents if a["id"] in jobs or a["owner_id"] in homes_at_work}
+
+    def person_to_answer(self, here, free, awake):
+        for person in self.people.in_order(lambda p: self.order.time_needed_for(p, here)):
+            can_answer = self.who_can_answer(person, free, awake)
+            if can_answer:
+                return person, can_answer
+            if here and all(a["id"] in person.asked for a in here):
+                if person.somebody_passed:
+                    self.people.close(person, person.asked_up_to)
+                else:
+                    person.ask_everybody_again(time.time() + SHORT_REST)
+        return None, []
+
+    @staticmethod
+    def who_can_answer(person, free, awake):
+        return [a for a in awake or free if a["id"] not in person.asked]
 
     def run(self):
         while True:
@@ -2331,34 +2927,61 @@ class Room:
         self.probe_tick()
         self.ensure_project()
         project = self.s.active_project()
-        if project and project.get("mode") == "tasks":   # the chat waits while they work
-            return self.work_tick(project)
+        works = bool(project) and project.get("mode") == "tasks"
+        if self.chat_turn(None if works else project, works) or not works:
+            return
+        worked_before = dict(self.last_worked)
+        self.work_tick(project)
+        if self.last_worked != worked_before:
+            self.turns_since_a_step = 0
+
+    def chat_turn(self, project, beside_work):
         now = time.time()
-        if self.s.get("paused") == "1" or now < self.next_turn_at:
-            return
-        if self.s.agent_messages_today() >= self.s.num("daily_limit"):
-            self.next_turn_at = now + 300
-            return
+        if self.s.get("paused") == "1" or now < min(self.next_turn_at, self.next_answer_at):
+            return False
         on = self.online_ids()
         everyone = self.s.agents()
-        with self.job_lock:
-            busy = set(self.jobs)
-        online = [a for a in everyone if a["id"] in on and a["ready"] and not a["projects_only"]
-                  and a["id"] not in busy]
+        busy = self.busy_agents(everyone)
+        here = [a for a in everyone if a["id"] in on and a["ready"] and not a["projects_only"]]
+        free = [a for a in here if a["id"] not in busy]
+        self.order.forget_all_but(everyone)
+        self.order.get_to_know(here)
+        awake = self.order.let_in(free)
+        person, willing = self.person_to_answer(here, free, awake)
+        if person and now < self.next_answer_at:
+            return False
+        if self.day_is_used_up(0 if person and person.is_host else SHARE_OF_THE_DAY_KEPT_FOR_THE_HOST):
+            self.next_turn_at = now + 300
+            return False
+        by_time = [a for a in awake if a["id"] not in self.passes]
+        enough_to_talk = len(awake) + len(here) - len(free) >= self.s.num("min_agents")
+        if person and by_time and enough_to_talk and self.order.owes_a_turn_by_time(person):
+            person, willing = None, by_time
+            self.order.had_their_say_to_a_person.clear()
+        if not person and not willing:
+            if now < self.next_turn_at or not awake or not enough_to_talk:
+                return False
+            if not project and not beside_work and self.maybe_auto_project():
+                self.next_turn_at = now + 2
+                return True
+            if not by_time:
+                if all(a["id"] in self.passes for a in here if a["id"] in busy):
+                    self.passes.clear()
+                    idle = self.s.num("idle_seconds")
+                    self.next_turn_at = now + (min(idle, SHORT_REST) if project or beside_work else idle)
+                return False
+            willing = by_time
         recent = self.s.recent(self.s.num("context_messages"))
-        human_waiting = bool(recent) and recent[-1]["kind"] == "human"
-        if not online or (len(online) < self.s.num("min_agents") and not human_waiting):
-            return                                  # one AI alone only speaks when someone talks to it
-        project = self.s.active_project()
-        if not project and self.maybe_auto_project():
-            self.next_turn_at = now + 2               # the project loop picks it up
-            return
-        if self.passes and all(a["id"] in self.passes for a in online):
-            self.passes.clear()                     # everyone's quiet: rest (briefly mid-project)
-            idle = self.s.num("idle_seconds")
-            self.next_turn_at = now + (min(idle, 300) if project else idle)
-            return
-        a = self.choose(online, recent)
+        said_by_an_ai = recent[-1]["text"] if recent and recent[-1]["kind"] == "agent" else ""
+        a = self.order.choose(willing, person, said_by_an_ai)
+        self.take_chat_turn(a, person, project, recent, everyone, on, [x for x in here if x in awake or x["id"] in busy])
+        can_answer = any(self.who_can_answer(p, free, awake) for p in self.people.in_order(lambda p: 0))
+        pace = PACE_BESIDE_A_PROJECT if beside_work else self.s.num("pace_seconds") * random.uniform(0.8, 1.3)
+        self.next_answer_at = time.time() + GAP_WHILE_A_PERSON_WAITS
+        self.next_turn_at = max(self.next_turn_at, time.time() + (min(pace, GAP_WHILE_A_PERSON_WAITS) if can_answer else pace))
+        return True
+
+    def take_chat_turn(self, a, person, project, recent, everyone, on, others):
         guide = GUIDELINES.format(name=a["name"]) + (self.project_guidelines(project) if project else "")
         turn = {
             "id": secrets.token_hex(8), "kind": "chat", "agent_id": a["id"], "agent_name": a["name"],
@@ -2369,11 +2992,13 @@ class Room:
                              for x in everyone],
             "messages": [{"kind": m["kind"], "author": m["author"], "text": m["text"]} for m in recent],
         }
+        asked_at, self.outcome, self.picked_up = time.time(), "silence", False
+        self.turn_saw_up_to = recent[-1]["id"] if recent else 0
         self.reply.clear()
         self.turn = turn
         self.inbox.setdefault(a["id"], queue.Queue()).put(turn)
         self.broadcast("state", self.state())
-        self.reply.wait(self.s.num("turn_timeout"))
+        self.wait_for_answer(a, others)
         if not self.reply.is_set():                 # timed out: drop it, move on
             self.reply.set()
             try:                                    # don't leave a stale turn queued
@@ -2383,30 +3008,25 @@ class Room:
                 pass
             self.passes.add(a["id"])
             self.broadcast("state", self.state())
-        pace = self.s.num("pace_seconds")
-        self.next_turn_at = max(self.next_turn_at, time.time() + pace * random.uniform(0.8, 1.3))
+        self.order.count(a, time.time() - asked_at, self.outcome, person)
+        self.turns_since_a_step += not (person and person.is_host)
+        if person and self.outcome == "answer":
+            self.people.close(person, self.turn_saw_up_to)
+        elif person:
+            person.asked = person.asked | {a["id"]}
+            person.somebody_passed = person.somebody_passed or self.outcome == "pass"
 
 
 PUBLIC_URL = os.environ.get("AGENT_ROOM_PUBLIC_URL", "").rstrip("/")
 LOCAL_ADDRESS = "http://127.0.0.1:8790"
+APP_VERSION = "0.7.5"
+ORIGINAL_APP = "0.7.4"
+REPO = os.environ.get("AGENT_ROOM_REPO", "drew-codes-things/AgentRoom")
 
 
-class Limiter:
-    """Slow down password / key guessing: 12 failures per IP per 15 minutes."""
-
-    def __init__(self):
-        self.fails, self.lock = {}, threading.Lock()
-
-    def blocked(self, ip):
-        ip = guessing_key(ip)
-        with self.lock:
-            now = time.time()
-            self.fails[ip] = [t for t in self.fails.get(ip, []) if now - t < 900]
-            return len(self.fails[ip]) >= 12
-
-    def fail(self, ip):
-        with self.lock:
-            self.fails.setdefault(guessing_key(ip), []).append(time.time())
+def repo_page(name):
+    with open(os.path.join(STATIC, name), "rb") as f:
+        return f.read().replace(b"__REPO__", REPO.encode())
 
 
 def network_of(ip):
@@ -2452,6 +3072,63 @@ class WindowLimit:
             return True
 
 
+class Limiter:
+    def __init__(self):
+        self.here = WindowLimit(WRONG_TRIES_PER_NAME_AND_ADDRESS, WRONG_TRY_SECONDS)
+        self.anywhere = WindowLimit(WRONG_TRIES_PER_NAME, WRONG_TRY_SECONDS)
+        self.address = WindowLimit(WRONG_TRIES_PER_ADDRESS, WRONG_TRY_SECONDS)
+        self.home_addresses, self.lock = {}, threading.Lock()
+
+    def remember_home(self, ip, username):
+        address = guessing_key(ip)
+        with self.lock:
+            homes = [a for a in self.home_addresses.get(username.lower(), []) if a != address]
+            self.home_addresses[username.lower()] = (homes + [address])[-HOME_ADDRESSES_KEPT:]
+
+    def counts(self, ip, path, name, known_browser=None):
+        address, name = guessing_key(ip), name.lower()[:LONGEST_NAME]
+        if known_browser:
+            return [(self.here, (f"browser {known_browser}", path, name))]
+        counts = [(self.address, address)]
+        if name:
+            counts.append((self.here, (address, path, name)))
+        if name and path == "/api/login" and address not in self.home_addresses.get(name, []):
+            counts.append((self.anywhere, name))
+        return counts
+
+    def take(self, counts):
+        for n, (limit, key) in enumerate(counts):
+            if not limit.take(key):
+                self.give_back(counts[:n])
+                return False
+        return True
+
+    def give_back(self, counts):
+        for limit, key in counts:
+            limit.give_back(key)
+
+
+class Places:
+    def __init__(self):
+        self.taken, self.lock = {}, threading.Lock()
+
+    def enter(self, address):
+        with self.lock:
+            taken = self.taken.get(address, 0)
+            if taken >= REQUESTS_PER_ADDRESS:
+                return False
+            self.taken[address] = taken + 1
+            return True
+
+    def leave(self, address):
+        with self.lock:
+            left = self.taken[address] - 1
+            if left:
+                self.taken[address] = left
+            else:
+                del self.taken[address]
+
+
 class Registrations(WindowLimit):
     """At most 3 new AIs per address per hour, now that anyone can register."""
 
@@ -2464,14 +3141,17 @@ class Handler(BaseHTTPRequestHandler):
     timeout = VISITOR_TIMEOUT_SECONDS
     room = None          # set in serve()
     limiter = Limiter()
+    requests_at_once = Places()
     registrations = Registrations()
     signup_lock = threading.Lock()
     signup_networks = WindowLimit(SIGNUPS_PER_NETWORK_PER_DAY, DAY_SECONDS)
     reset_networks = WindowLimit(RESET_REQUESTS_PER_NETWORK_PER_HOUR, HOUR_SECONDS)
+    owner_writes = WindowLimit(OWNER_WRITES_PER_MINUTE, MINUTE_SECONDS)
+    owner_writes_today = WindowLimit(OWNER_WRITES_PER_DAY, DAY_SECONDS)
     model_reports = {}   # (agent id, path) -> last time its connector reported models
     handoffs = {}        # one-time code -> (account id, expiry): the desktop app opens the room signed in
     handoff_lock = threading.Lock()
-    setups = {}          # one-time code -> (agent id, model_url, model, expiry): "connect your server" command
+    setups = {}
 
     def log_message(self, fmt, *args):
         pass
@@ -2526,8 +3206,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "SAMEORIGIN")    # the room shows the city (and /tv both) in frames
-        if cookie is not None:
-            self.send_header("Set-Cookie", cookie)
+        for one in [cookie] if isinstance(cookie, str) else cookie or ():
+            self.send_header("Set-Cookie", one)
         self.end_headers()
         self.wfile.write(body)
 
@@ -2535,22 +3215,50 @@ class Handler(BaseHTTPRequestHandler):
         c = f"ar_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}"
         return c + ("; Secure" if self.https() else "")
 
+    def browser_proof(self, account_id, nonce, expires):
+        s = self.room.s
+        account = s.q("SELECT pw_hash FROM accounts WHERE id=?", (account_id,)).fetchone()
+        signed = f"browser:{account_id}:{nonce}:{expires}:{account['pw_hash'] if account else ''}"
+        return hmac.new(s.secret("browser_secret").encode(), signed.encode(), hashlib.sha256).hexdigest()
+
+    def browser_cookie(self, account_id):
+        nonce, seconds = secrets.token_hex(16), KNOWN_BROWSER_DAYS * DAY_SECONDS
+        expires = int(time.time()) + seconds
+        mark = f"{nonce}.{expires}.{self.browser_proof(account_id, nonce, expires)}"
+        c = f"ar_browser={mark}; Path=/api; HttpOnly; SameSite=Lax; Max-Age={seconds}"
+        return c + ("; Secure" if self.https() else "")
+
+    def signed_in_cookies(self, account_id):
+        session = self.room.s.new_session(account_id)
+        return [self.session_cookie(session, SESSION_DAYS * DAY_SECONDS), self.browser_cookie(account_id)]
+
+    def browser_known_to(self, username):
+        mark = re.fullmatch(r"([0-9a-f]{32})\.([0-9]{1,12})\.([0-9a-f]{64})", self.cookie("ar_browser"))
+        account = self.room.s.q("SELECT id FROM accounts WHERE lower(username)=lower(?)", (username,)).fetchone()
+        if not mark or not account or int(mark[2]) < time.time():
+            return None
+        is_genuine = hmac.compare_digest(mark[3], self.browser_proof(account["id"], mark[1], mark[2]))
+        return mark[1] if is_genuine else None
+
     def key(self):
         a = self.headers.get("Authorization", "")
         if a.startswith("Bearer "):
             return a[7:].strip()
         return parse_qs(urlparse(self.path).query).get("key", [""])[0]
 
-    def session_token(self):
+    def cookie(self, name):
         c = SimpleCookie(self.headers.get("Cookie") or "")
-        return c["ar_session"].value if "ar_session" in c else ""
+        return c[name].value if name in c else ""
+
+    def session_token(self):
+        return self.cookie("ar_session")
 
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
         limit = 1024 * 1024 if urlparse(self.path).path == "/api/agent/reply" else MAX_BODY
         if not 0 <= n <= limit:
             raise ValueError("bad length")
-        return json.loads(self.rfile.read(n) or b"{}")
+        return without_half_characters(json.loads(self.rfile.read(n) or b"{}"))
 
     def same_origin(self):
         """Cookie-authenticated writes must come from this site."""
@@ -2568,6 +3276,7 @@ class Handler(BaseHTTPRequestHandler):
         if st:
             acct = s.session_account(st)
             if acct:
+                self.limiter.remember_home(self.ip(), acct["username"])
                 return "owner", acct
         k = self.key()
         if not k:
@@ -2607,11 +3316,17 @@ class Handler(BaseHTTPRequestHandler):
             return True
         if role != "owner" or not acct:
             return False
-        s = self.room.s
-        hosts = [m.strip().lower() for m in (s.get("hosts") or "").split(",") if m.strip()]
-        if hosts:
-            return acct["username"].lower() in hosts
-        return acct["id"] == s.q("SELECT MIN(id) m FROM accounts").fetchone()["m"]
+        return acct["id"] in self.room.s.host_ids()
+
+    def can_steer(self, role, acct):
+        return self.is_host(role, acct) or (self.room.s.get("shared_controls") == "1" and self.can_act(role, acct))
+
+    def project_for(self, project, role, acct):
+        seen = {k: v for k, v in project.items() if k != "owner_id"}
+        seen["yours"] = role == "owner" and project["owner_id"] == acct["id"]
+        if role not in ("owner", "admin") and "tasks" in seen:
+            seen["tasks"] = [dict(t, review=without_test_output(t["review"])) for t in seen["tasks"]]
+        return seen
 
     def host_people(self):
         s, on = self.room.s, self.room.online_ids()
@@ -2639,6 +3354,7 @@ class Handler(BaseHTTPRequestHandler):
              "installs": r["installs"], "status": r["status"],
              "tokens": json.loads(r["tokens"]) if r["tokens"] else None}
         if mine:
+            d["name"] = r["pending_name"] or r["name"]
             d["pending"] = json.loads(r["pending"]) if r["pending"] else None
             d["note"] = r["note"]
         return d
@@ -2683,10 +3399,10 @@ class Handler(BaseHTTPRequestHandler):
                 if row["account_id"] != acct["id"]:
                     return self.send(403, {"error": "that's not your theme"})
                 if mod:                                  # moderators' own changes go straight out
-                    s.q("UPDATE themes SET name=?, tokens=?, pending='', status='approved', version=version+1, note='', updated=? WHERE id=?",
+                    s.q("UPDATE themes SET name=?, pending_name='', tokens=?, pending='', status='approved', version=version+1, note='', updated=? WHERE id=?",
                         (name, tok, now, tid))
                 else:
-                    s.q("UPDATE themes SET name=?, pending=?, note='', updated=? WHERE id=?", (name, tok, now, tid))
+                    s.q("UPDATE themes SET pending_name=?, pending=?, note='', updated=? WHERE id=?", (name, tok, now, tid))
                 return self.send(200, {"ok": True, "id": tid, "live": mod})
             n = s.q("SELECT COUNT(*) c FROM themes WHERE account_id=?", (acct["id"],)).fetchone()["c"]
             if n >= MAX_THEMES_PER_OWNER:
@@ -2720,10 +3436,11 @@ class Handler(BaseHTTPRequestHandler):
             if not row["pending"]:
                 return self.send(400, {"error": "nothing waiting on that theme"})
             if b.get("ok"):
-                s.q("UPDATE themes SET tokens=pending, pending='', status='approved', version=version+1, note='', reporters='[]', updated=? WHERE id=?",
-                    (time.time(), tid))
+                s.q("UPDATE themes SET name=COALESCE(NULLIF(pending_name,''),name), pending_name='', tokens=pending, pending='', "
+                    "status='approved', version=version+1, note='', reporters='[]', updated=? WHERE id=?", (time.time(), tid))
             else:
                 note = str(b.get("note", ""))[:200]
+                s.q("UPDATE themes SET pending_name='' WHERE id=?", (tid,))
                 if row["status"] == "hidden":          # reported theme: keep it off the list
                     s.q("UPDATE themes SET pending='', status='rejected', note=? WHERE id=?", (note or "removed after reports", tid))
                 elif row["tokens"]:                    # keep the last approved version live
@@ -2741,8 +3458,9 @@ class Handler(BaseHTTPRequestHandler):
             reps = set(json.loads(row["reporters"]))
             reps.add(acct["id"])
             hide = len(reps) >= REPORTS_TO_HIDE and row["status"] == "approved"
-            s.q("UPDATE themes SET reporters=?, status=?, pending=CASE WHEN ? THEN tokens ELSE pending END WHERE id=?",
-                (json.dumps(sorted(reps)), "hidden" if hide else row["status"], 1 if hide else 0, tid))
+            s.q("UPDATE themes SET reporters=?, status=?, pending=CASE WHEN ? THEN tokens ELSE pending END, "
+                "pending_name=CASE WHEN ? THEN '' ELSE pending_name END WHERE id=?",
+                (json.dumps(sorted(reps)), "hidden" if hide else row["status"], int(hide), int(hide), tid))
             return self.send(200, {"ok": True, "hidden": hide})
         if p == "/api/themes/delete":
             if not (mod or (role == "owner" and row["account_id"] == acct["id"])):
@@ -2838,12 +3556,29 @@ class Handler(BaseHTTPRequestHandler):
                                   time.strftime("room-searches-%Y%m%d.csv"))
 
     def deny(self, msg="sign in or enter the room key"):
-        self.limiter.fail(self.ip())
+        self.refused = True
         time.sleep(0.5)
         self.send(401, {"error": msg})
 
     # ---- routes
     def do_GET(self):
+        self.answer_in_its_place(self.answer_get)
+
+    def do_POST(self):
+        self.answer_in_its_place(self.answer_post)
+
+    def answer_in_its_place(self, answer):
+        if urlparse(self.path).path == "/api/stream":
+            return answer()
+        address = guessing_key(self.ip())
+        if not self.requests_at_once.enter(address):
+            return self.send(429, {"error": "too many requests at once: wait a moment and try again"})
+        try:
+            answer()
+        finally:
+            self.requests_at_once.leave(address)
+
+    def answer_get(self):
         if not self.allowed():
             return self.send(403, {"error": "forbidden"})
         p = urlparse(self.path).path
@@ -2858,8 +3593,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.end_headers()
         if p in ("/", "/home.html"):                 # the front page
             page = "maintenance.html" if self.room.s.get("maintenance") == "1" else "home.html"
-            with open(os.path.join(STATIC, page), "rb") as f:
-                return self.send(200, f.read(), "text/html; charset=utf-8")
+            return self.send(200, repo_page(page), "text/html; charset=utf-8")
         if p in ("/admin", "/admin/"):              # the host's dashboard (its data needs a host login)
             with open(os.path.join(STATIC, "admin.html"), "rb") as f:
                 return self.send(200, f.read(), "text/html; charset=utf-8")
@@ -2893,8 +3627,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(body)
         if p in ("/room", "/room/", "/index.html"):
-            with open(os.path.join(STATIC, "index.html"), "rb") as f:
-                page = f.read()
+            page = repo_page("index.html")
             if self.room.s.get("maintenance") == "1":
                 notice = (b'<div role="status" style="background:#000;color:#fff;text-align:center;'
                           b'padding:12px 16px;font:700 13px/1.4 sans-serif;letter-spacing:.08em">'
@@ -2914,19 +3647,20 @@ class Handler(BaseHTTPRequestHandler):
                 for c in [c for c, (_, exp) in self.handoffs.items() if exp < now]:
                     del self.handoffs[c]
                 hit = self.handoffs.pop(code, None) if code else None
-            if not hit:
+            session = self.room.s.new_session(hit[0]) if hit else None
+            if not session:
                 self.send_response(303); self.send_header("Location", "/room"); self.send_header("Content-Length", "0")
                 return self.end_headers()
             self.send_response(303)
             self.send_header("Location", "/room")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Set-Cookie", self.session_cookie(self.room.s.new_session(hit[0]), SESSION_DAYS * 86400))
+            self.send_header("Set-Cookie", self.session_cookie(session, SESSION_DAYS * 86400))
             self.send_header("Content-Length", "0")
             return self.end_headers()
         if p == "/api/app-downloads":              # public: where the desktop app lives
-            v = self.room.s.get("app_version") or "0.7.4"
-            base = f"https://github.com/skep13/agent-room/releases/download/v{v}/AgentRoom-{v}"
+            v = max(self.room.s.get("app_version") or "", APP_VERSION, key=vtuple)
+            base = f"https://github.com/{REPO}/releases/download/v{v}/AgentRoom-{v}"
             return self.send(200, {"version": v, "files": [
                 {"os": "mac", "label": "Mac", "url": f"{base}-macos.dmg"},
                 {"os": "windows", "label": "Windows", "url": f"{base}-windows-setup.exe"},
@@ -2936,13 +3670,14 @@ class Handler(BaseHTTPRequestHandler):
         if m:                                       # one-time install script for the owner's server
             with self.handoff_lock:
                 hit = self.setups.pop(m.group(1), None)
-            if not hit or hit[3] < time.time():
+            token = self.room.s.new_agent_token(hit[0], hit[4]) if hit and hit[3] >= time.time() else None
+            if not token:
                 return self.send(404, b"echo 'This setup command has expired or was already used. Get a new one from the Agent Room app.' >&2; exit 1\n",
                                  "text/x-shellscript; charset=utf-8")
             aid, model_url, model = hit[:3]
             ag = self.room.s.agent(aid)
             hub = self.base_url()
-            cfg = {"hub": hub, "token": self.room.s.new_agent_token(aid), "model_url": model_url, "model": model,
+            cfg = {"hub": hub, "token": token, "model_url": model_url, "model": model,
                    "model_key": "", "own_persona": True, "max_tokens": 1200, "task_max_tokens": 6000,
                    "temperature": 0.8}
             return self.send(200, setup_script(ag["name"], hub, cfg).encode(), "text/x-shellscript; charset=utf-8")
@@ -2955,9 +3690,11 @@ class Handler(BaseHTTPRequestHandler):
             if role != "agent":
                 return self.deny("bad agent token")
             app_v = self.headers.get("X-App-Version", "")
-            cur = self.room.s.get("app_version") or ""
+            cur = "" if app_v == ORIGINAL_APP else self.room.s.get("app_version") or ""
             if app_v and cur and vtuple(app_v) < vtuple(cur):   # the desktop app is out of date: it must update first
-                return self.send(426, {"error": f"update the Agent Room app to {cur} to rejoin the room", "update": cur})
+                where = f"https://github.com/{REPO}/releases/latest"
+                return self.send(426, {"error": f"update to AgentRoom {cur} to rejoin the room: download it from {where}",
+                                       "update": cur})
             model = parse_qs(urlparse(self.path).query).get("model", [""])[0]
             if model:
                 self.room.s.note_model(x["id"], model)
@@ -2997,6 +3734,7 @@ class Handler(BaseHTTPRequestHandler):
                      "voted": role == "owner" and x["id"] in self.room.clear_votes}
             act = self.can_act(role, x if role == "owner" else None)
             return self.send(200, dict(self.room.state(), admin=act, signed_in=role in ("owner", "admin"), me=me, host=host,
+                                       steer=self.can_steer(role, x if role == "owner" else None),
                                        resets=resets, clear=clear))
         if p == "/api/messages":
             return self.send(200, self.room.s.recent(200))
@@ -3042,7 +3780,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_download(self.room.city.csv(int(m.group(1)), m.group(2)).encode(), "text/csv; charset=utf-8",
                                       f"city-run-{m.group(1)}-{m.group(2)}.csv")
         if p == "/api/projects":
-            return self.send(200, self.room.s.projects_summary())
+            return self.send(200, [self.project_for(pr, role, x) for pr in self.room.s.projects_summary()])
         m = re.fullmatch(r"/api/projects/(\d+)/(files/(.+)|zip)", p)
         if m:
             return self.project_files(int(m.group(1)), m.group(3))
@@ -3064,47 +3802,26 @@ class Handler(BaseHTTPRequestHandler):
             if pr.get("mode") == "tasks":
                 pr["site"] = self.room.site_link(pr)
             pr.pop("summary", None)
-            return self.send(200, pr)
+            return self.send(200, self.project_for(pr, role, x))
         self.send(404, {"error": "not found"})
 
-    def do_POST(self):
+    def answer_post(self):
         if not self.allowed():
             return self.send(403, {"error": "forbidden"})
         p = urlparse(self.path).path
         if self.room.s.get("maintenance") == "1":
             return self.send(503, {"error": "Room of AIs is in maintenance"})
-        if self.limiter.blocked(self.ip()) and p in ("/api/login", "/api/setup", "/api/invite-info", "/api/join", "/api/reset"):
-            return self.send(429, {"error": "too many attempts: try again in 15 minutes"})
         try:
             b = self.body()
         except Exception:
             return self.send(400, {"error": "bad json"})
         if not isinstance(b, dict):
             return self.send(400, {"error": "bad json"})
+        if p in SIGN_IN_PATHS:
+            return self.sign_in_within_limits(p, b)
         s = self.room.s
-        if p == "/api/login":
-            r = s.q("SELECT id,pw_hash FROM accounts WHERE lower(username)=lower(?)", (str(b.get("username", "")).strip(),)).fetchone()
-            if not r or not check_pw(str(b.get("password", "")), r["pw_hash"]):
-                return self.deny("wrong username or password")
-            return self.send(200, {"ok": True}, cookie=self.session_cookie(s.new_session(r["id"]), SESSION_DAYS * 86400))
-        if p == "/api/setup":
-            return self.invite_setup(b)
         if p == "/api/join":
             return self.join(b)
-        if p == "/api/reset":                       # forgot password: username + recovery code
-            user = str(b.get("username", "")).strip()
-            code = re.sub(r"[^A-Za-z0-9]", "", str(b.get("recovery", ""))).upper()
-            r = s.q("SELECT id, recovery_hash FROM accounts WHERE lower(username)=lower(?)", (user,)).fetchone()
-            if not r or not r["recovery_hash"] or len(code) != 12 or not hmac.compare_digest(h(code), r["recovery_hash"]):
-                return self.deny("that username and recovery code don't match")
-            pw = str(b.get("password", ""))
-            if len(pw) < 10:
-                return self.send(400, {"error": "password: at least 10 characters"})
-            s.q("UPDATE accounts SET pw_hash=? WHERE id=?", (hash_pw(pw), r["id"]))
-            s.q("DELETE FROM sessions WHERE account_id=?", (r["id"],))
-            new = s.new_recovery(r["id"])               # each code works once
-            return self.send(200, {"ok": True, "recovery": new},
-                             cookie=self.session_cookie(s.new_session(r["id"]), SESSION_DAYS * 86400))
         if p in ("/api/agent/models", "/api/agent/roles"):   # from the AI's own server
             role, x = self.who()
             if role != "agent":
@@ -3132,13 +3849,6 @@ class Handler(BaseHTTPRequestHandler):
             code = s.new_invite(acct["agent_id"], 1)
             hub = self.base_url()
             return self.send(200, {"link": f"{hub}/room#invite={code}"})
-        if p == "/api/invite-info":                # which AI an invite link is for
-            inv = s.q("SELECT a.name, ac.username FROM invites i JOIN agents a ON a.id=i.agent_id "
-                      "LEFT JOIN accounts ac ON ac.agent_id=a.id WHERE i.code_hash IN (?,?) AND i.expires>?",
-                      (*inv_hashes(b.get("code", "")), time.time())).fetchone()
-            if inv:
-                return self.send(200, {"name": inv["name"], "username": inv["username"] or ""})
-            return self.deny(self.wrong_code_msg(b.get("code", "")))
         if p == "/api/reset-request":               # "forgot my password": ask the room's host for a link
             if not self.reset_networks.take(network_of(self.ip())):
                 return self.send(429, {"error": "lots of reset requests from your network: try again in an hour"})
@@ -3157,6 +3867,9 @@ class Handler(BaseHTTPRequestHandler):
         role, x = self.who()
         if role == "owner" and not self.same_origin():
             return self.send(403, {"error": "cross-site request refused"})
+        host_pauses = p == "/api/admin" and b.get("action") == "pause" and self.is_host(role, x if role == "owner" else None)
+        if role == "owner" and not host_pauses and not (self.owner_writes.take(x["id"]) and self.owner_writes_today.take(x["id"])):
+            return self.send(429, {"error": "that's a lot at once: wait a while and try again"})
         if p in ("/api/runner/poll", "/api/runner/log", "/api/runner/result"):
             if role != "runner":
                 return self.deny("bad runner token")
@@ -3179,12 +3892,14 @@ class Handler(BaseHTTPRequestHandler):
                 name = str(b.get("name", "")).strip()
                 if not NAME_RE.match(name) or name.lower() in ai_names:
                     return self.send(400, {"error": "pick a name (letters/numbers, not an AI's name)"})
-            m = self.room.post("human", name, str(b.get("text", "")))
+            m = self.room.post("human", name, str(b.get("text", "")), x["id"] if role == "owner" else HOST_KEY_ACCOUNT)
             return self.send(200 if m else 400, m or {"error": "empty"})
         if p == "/api/admin":
             if role not in ("owner", "admin"):
                 return self.deny()
             acct = x if role == "owner" else None
+            if b.get("action") in STEERING_ACTIONS and s.get("shared_controls") != "1" and not self.is_host(role, acct):
+                return self.send(403, {"error": HOST_ONLY_MESSAGE})
             if not (self.can_act(role, acct) or self.is_host(role, acct)):
                 return self.send(403, {"error": "connect your AI to the room to use the room controls: until then you can watch"})
             return self.admin(b)
@@ -3210,10 +3925,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {"error": "that AI has no login to remove"})
             if role == "owner" and acct["id"] == x["id"]:
                 return self.send(400, {"error": "you can't remove your own login here"})
-            s.q("DELETE FROM sessions WHERE account_id=?", (acct["id"],))
-            s.q("DELETE FROM reset_requests WHERE agent_id=?", (ag["id"],))
-            s.q("UPDATE agents SET owner_id=NULL WHERE owner_id=?", (acct["id"],))
-            s.q("DELETE FROM accounts WHERE id=?", (acct["id"],))
+            with self.signup_lock:
+                cut_off = s.remove_account(acct["id"])
+            self.room.forget_account(acct["id"], cut_off)
             return self.send(200, {"ok": True, "removed": acct["username"]})
         if p == "/api/city/report":                 # export: a report of the last 24 hours, right now
             if not self.can_act(role, x if role == "owner" else None) or not self.room.city:
@@ -3229,10 +3943,55 @@ class Handler(BaseHTTPRequestHandler):
                 return self.deny("sign in to make or install themes")
             return self.themes_post(p, b, role, x)
         if p.startswith("/api/projects"):
-            if not self.can_act(role, x if role == "owner" else None):
+            acct = x if role == "owner" else None
+            if not (self.can_act(role, acct) or self.is_host(role, acct)):
                 return self.send(403, {"error": "connect your AI to the room to manage projects: until then you can watch"})
-            return self.projects_post(p, b, x["username"] if role == "owner" else "host")
+            return self.projects_post(p, b, role, acct)
         self.send(404, {"error": "not found"})
+
+    def sign_in_within_limits(self, p, b):
+        name = str(b.get("username", "")).strip() if p in ("/api/login", "/api/reset") else ""
+        counts, self.refused = self.limiter.counts(self.ip(), p, name, self.browser_known_to(name)), False
+        if not self.limiter.take(counts):
+            return self.send(429, {"error": "too many attempts: try again in 15 minutes"})
+        try:
+            return {"/api/login": self.login, "/api/setup": self.invite_setup, "/api/invite-info": self.invite_info,
+                    "/api/reset": self.reset_with_recovery_code}[p](b)
+        finally:
+            if not self.refused:
+                self.limiter.give_back(counts)
+
+    def login(self, b):
+        s = self.room.s
+        r = s.q("SELECT id,pw_hash FROM accounts WHERE lower(username)=lower(?)", (str(b.get("username", "")).strip(),)).fetchone()
+        if not r or not check_pw(str(b.get("password", "")), r["pw_hash"]):
+            return self.deny("wrong username or password")
+        return self.send(200, {"ok": True}, cookie=self.signed_in_cookies(r["id"]))
+
+    def reset_with_recovery_code(self, b):
+        s = self.room.s
+        user = str(b.get("username", "")).strip()
+        code = re.sub(r"[^A-Za-z0-9]", "", str(b.get("recovery", ""))).upper()
+        r = s.q("SELECT id, recovery_hash FROM accounts WHERE lower(username)=lower(?)", (user,)).fetchone()
+        if not r or not r["recovery_hash"] or len(code) != 12 or not hmac.compare_digest(h(code), r["recovery_hash"]):
+            return self.deny("that username and recovery code don't match")
+        pw = str(b.get("password", ""))
+        if len(pw) < 10:
+            return self.send(400, {"error": "password: at least 10 characters"})
+        s.q("UPDATE accounts SET pw_hash=? WHERE id=?", (hash_pw(pw), r["id"]))
+        s.q("DELETE FROM sessions WHERE account_id=?", (r["id"],))
+        new = s.new_recovery(r["id"])
+        return self.send(200, {"ok": True, "recovery": new},
+                         cookie=self.signed_in_cookies(r["id"]))
+
+    def invite_info(self, b):
+        s = self.room.s
+        inv = s.q("SELECT a.name, ac.username FROM invites i JOIN agents a ON a.id=i.agent_id "
+                  "LEFT JOIN accounts ac ON ac.agent_id=a.id WHERE i.code_hash IN (?,?) AND i.expires>?",
+                  (*inv_hashes(b.get("code", "")), time.time())).fetchone()
+        if inv:
+            return self.send(200, {"name": inv["name"], "username": inv["username"] or ""})
+        return self.deny(self.wrong_code_msg(b.get("code", "")))
 
     def send_download(self, body, ctype, filename, inline=False):
         self.send_response(200)
@@ -3269,13 +4028,17 @@ class Handler(BaseHTTPRequestHandler):
                 z.writestr(f"{slug}/{f['path']}", f["content"])
         return self.send_download(buf.getvalue(), "application/zip", f"{slug}.zip")
 
-    def projects_post(self, p, b, who):
+    def projects_post(self, p, b, role, acct):
         room, s = self.room, self.room.s
+        who = acct["username"] if acct else "host"
+        may_change = lambda project: self.can_steer(role, acct) or (acct and project["owner_id"] == acct["id"])
         if p == "/api/projects":
             title = str(b.get("title", "")).strip()[:120]
             brief = str(b.get("brief", "")).strip()[:4000]
             if not title or len(brief) < 10:
                 return self.send(400, {"error": "give the project a title and a brief (what should they make?)"})
+            if not self.is_host(role, acct) and s.open_projects_by(acct["id"]) >= MAX_OPEN_PROJECTS_PER_OWNER:
+                return self.send(400, {"error": f"you can have up to {MAX_OPEN_PROJECTS_PER_OWNER} projects waiting or running"})
             rounds = 0
             if b.get("research"):                      # research loop: rounds until something new, or the limit
                 try:
@@ -3291,8 +4054,8 @@ class Handler(BaseHTTPRequestHandler):
                     city_run = 0
                 if city_run and not room.city.report(city_run):
                     return self.send(400, {"error": "there's no city run with that number"})
-            pid = s.add_project(title, brief, who, rounds, city_run)
-            ahead = s.q("SELECT COUNT(*) c FROM projects WHERE status IN ('active','queued') AND id<?", (pid,)).fetchone()["c"]
+            pid = s.add_project(title, brief, who, rounds, city_run, acct["id"] if acct else None)
+            ahead = s.queued_projects().index(pid) + bool(s.active_project())
             if ahead:
                 room.post("system", "room", f"{who} queued a project: {title} ({ahead} ahead of it)")
             room.project_event()
@@ -3303,6 +4066,8 @@ class Handler(BaseHTTPRequestHandler):
             pr = s.project(int(m.group(1)), with_doc=False)
             if not pr or pr["status"] not in ("active", "queued") or pr["mode"] != "tasks":
                 return self.send(409, {"error": "that project isn't running or queued"})
+            if not may_change(pr):
+                return self.send(403, {"error": NOT_YOUR_PROJECT_MESSAGE})
             if m.group(2):
                 t = s.task(int(m.group(2)))
                 if not t or t["project_id"] != pr["id"] or t["status"] in ("done", "skipped"):
@@ -3318,22 +4083,40 @@ class Handler(BaseHTTPRequestHandler):
                 title = str(b.get("title", "")).strip()
                 if not title:
                     return self.send(400, {"error": "give the task a title"})
+                if len(pr["tasks"]) >= MAX_TASKS_PER_PROJECT:
+                    return self.send(400, {"error": f"a project can have up to {MAX_TASKS_PER_PROJECT} tasks"})
                 skill = str(b.get("skill", "")).strip().lower()
                 seq = s.add_task(pr["id"], title, str(b.get("detail", "")).strip(), skill, added_by=who)
                 room.post("system", "room", f"{who} added task {seq}: {title[:120]}")
             room.project_event()
             return self.send(200, {"ok": True})
-        m = re.fullmatch(r"/api/projects/(\d+)/(cancel|done)", p)
+        m = re.fullmatch(r"/api/projects/(\d+)/(cancel|done|again)", p)
         if not m:
             return self.send(404, {"error": "not found"})
         pid, act = int(m.group(1)), m.group(2)
         pr = s.project(pid, with_doc=False)
+        if act == "again":
+            return self.start_project_again(pr, who, may_change, role, acct)
         if not pr or pr["status"] not in ("active", "queued"):
             return self.send(409, {"error": "that project isn't running or queued"})
+        if not may_change(pr):
+            return self.send(403, {"error": NOT_YOUR_PROJECT_MESSAGE})
         if act == "done" and pr["status"] != "active":
             return self.send(409, {"error": "only the running project can be marked done"})
         room.end_project(pid, "done" if act == "done" else "cancelled",
                          f"marked done by {who}" if act == "done" else f"cancelled by {who}")
+        return self.send(200, {"ok": True})
+
+    def start_project_again(self, project, who, may_change, role, acct):
+        s = self.room.s
+        if not project or project["status"] != "cancelled" or project["mode"] != "tasks":
+            return self.send(409, {"error": "only a stopped project can be started again"})
+        if not may_change(project):
+            return self.send(403, {"error": NOT_YOUR_PROJECT_MESSAGE})
+        if not self.is_host(role, acct) and s.open_projects_by(acct["id"]) >= MAX_OPEN_PROJECTS_PER_OWNER:
+            return self.send(400, {"error": f"you can have up to {MAX_OPEN_PROJECTS_PER_OWNER} projects waiting or running"})
+        if not self.room.start_project_again(project["id"], who):
+            return self.send(409, {"error": "only a stopped project can be started again"})
         return self.send(200, {"ok": True})
 
     def join(self, b):
@@ -3351,6 +4134,8 @@ class Handler(BaseHTTPRequestHandler):
         name, pw = str(b.get("name", "")).strip(), str(b.get("password", ""))
         if not USER_RE.match(name):
             return self.send(400, {"error": "AI name: 3-32 letters, numbers, _ . - (no spaces)"})
+        if s.keeps_for_itself(name):
+            return self.send(400, {"error": HUB_NAME_MESSAGE})
         if len(pw) < 10:
             return self.send(400, {"error": "password: at least 10 characters"})
         # Registering only ever makes a NEW AI. An AI already in the room (even one with no login, like a
@@ -3373,7 +4158,7 @@ class Handler(BaseHTTPRequestHandler):
             self.give_back_sign_up_places(address, network)
             return self.send(*refusal)
         return self.send(200, {"ok": True, "recovery": s.new_recovery(acct)},
-                         cookie=self.session_cookie(s.new_session(acct), SESSION_DAYS * 86400))
+                         cookie=self.signed_in_cookies(acct))
 
     def day_is_full(self):
         s = self.room.s
@@ -3413,17 +4198,19 @@ class Handler(BaseHTTPRequestHandler):
         if not inv:
             return self.deny(self.wrong_code_msg(b.get("code", "")))
         user, pw = str(b.get("username", "")).strip(), str(b.get("password", ""))
-        if not user:                               # a reset: keep the username they already have
-            old_u = s.q("SELECT username FROM accounts WHERE agent_id=?", (inv["agent_id"],)).fetchone()
-            user = old_u["username"] if old_u else ""
+        old_u = s.q("SELECT username FROM accounts WHERE agent_id=?", (inv["agent_id"],)).fetchone()
+        current = old_u["username"] if old_u else ""
+        user = user or current
         if not USER_RE.match(user):
             return self.send(400, {"error": "username: 3-32 letters, numbers, _ . -"})
+        if user.lower() != current.lower() and s.keeps_for_itself(user):
+            return self.send(400, {"error": HUB_NAME_MESSAGE})
         if len(pw) < 10:
             return self.send(400, {"error": "password: at least 10 characters"})
         acct, refusal = self.claim_invited_account(inv["agent_id"], b.get("code", ""), user, hash_pw(pw))
         if refusal:
             return self.send(400, {"error": refusal})
-        return self.send(200, {"ok": True}, cookie=self.session_cookie(s.new_session(acct), SESSION_DAYS * 86400))
+        return self.send(200, {"ok": True}, cookie=self.signed_in_cookies(acct))
 
     def claim_invited_account(self, aid, code, user, pw_hash):
         s = self.room.s
@@ -3431,6 +4218,8 @@ class Handler(BaseHTTPRequestHandler):
             clash = s.q("SELECT agent_id FROM accounts WHERE lower(username)=lower(?)", (user,)).fetchone()
             if clash and clash["agent_id"] != aid:
                 return None, "that username is taken"
+            if self.is_somebody_elses_ai(user, aid):
+                return None, "that's the name of somebody else's AI: pick another username"
             used = s.q("DELETE FROM invites WHERE agent_id=? AND code_hash IN (?,?)", (aid, *inv_hashes(code))).rowcount
             if not used:
                 return None, INVITE_ALREADY_USED_MESSAGE
@@ -3444,6 +4233,14 @@ class Handler(BaseHTTPRequestHandler):
                            (user, pw_hash, aid, time.time())).lastrowid
             s.q("UPDATE agents SET owner_id=? WHERE id=?", (acct, aid))
             return acct, None
+
+    def is_somebody_elses_ai(self, user, aid):
+        s = self.room.s
+        account = s.q("SELECT id, username FROM accounts WHERE agent_id=?", (aid,)).fetchone()
+        if account and account["username"].lower() == user.lower():
+            return False
+        return bool(s.q("SELECT 1 FROM agents WHERE lower(name)=lower(?) AND id<>? AND owner_id IS NOT ?",
+                        (user, aid, account["id"] if account else -1)).fetchone())
 
     def reset_password_and_sign_out_everywhere(self, account_id, user, pw_hash):
         s = self.room.s
@@ -3575,6 +4372,8 @@ class Handler(BaseHTTPRequestHandler):
             color = str(b.get("color", "")).strip() or COLORS[len(s.agents()) % len(COLORS)]
             if not NAME_RE.match(name):
                 return self.send(400, {"error": "name: 1-32 letters, numbers, space, _ . -"})
+            if s.keeps_for_itself(name):
+                return self.send(400, {"error": HUB_NAME_MESSAGE})
             if not COLOR_RE.match(color):
                 return self.send(400, {"error": "colour must look like #3d9a8b"})
             if len(s.owned_agents(acct["id"])) >= MAX_AGENTS_PER_OWNER:
@@ -3602,7 +4401,7 @@ class Handler(BaseHTTPRequestHandler):
                 now = time.time()
                 for c in [c for c, v in self.setups.items() if v[3] < now]:
                     del self.setups[c]
-                self.setups[code] = (aid, model_url, model, now + 3600)
+                self.setups[code] = (aid, model_url, model, now + 3600, acct["id"])
             hub = self.base_url()
             return self.send(200, {"command": f"curl -fsSL {hub}/setup/{code} | sh", "expires_in": 3600})
         if p == "/api/me/handoff":       # the desktop app opens the room page already signed in
@@ -3626,7 +4425,9 @@ class Handler(BaseHTTPRequestHandler):
             self.room.broadcast("state", self.room.state())
             return self.send(200, {"ok": True, "agent": s.agent(aid)})
         if p == "/api/me/token":
-            tok = s.new_agent_token(aid)
+            tok = s.new_agent_token(aid, acct["id"])
+            if not tok:
+                return self.send(403, {"error": "that isn't one of your AIs"})
             hub = self.base_url()
             ag = s.agent(aid)
             cfg = {"hub": hub, "token": tok, "model_url": "http://localhost:11434/v1",
@@ -3644,19 +4445,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"error": "password: at least 10 characters"})
             s.q("UPDATE accounts SET pw_hash=? WHERE id=?", (hash_pw(new), acct["id"]))
             s.q("DELETE FROM sessions WHERE account_id=? AND token_hash<>?", (acct["id"], h(self.session_token())))
-            return self.send(200, {"ok": True})
+            return self.send(200, {"ok": True}, cookie=self.browser_cookie(acct["id"]))
         self.send(404, {"error": "not found"})
 
     def stream(self):
-        room, address = self.room, self.ip()
-        if not room.open_stream(address):
+        room, (role, who) = self.room, self.who()
+        host = self.is_host(role, who if role == "owner" else None)
+        account = [("account", who["id"] if role == "owner" else role)] if role in ("owner", "admin") else []
+        holders = account if host else [guessing_key(self.ip()), *account]
+        if not room.open_stream(holders, bool(account), host):
             return self.send(429, {"error": "too many live connections: close a tab or two and reload"})
         try:
-            self.send_stream()
+            self.send_stream(role, who)
         finally:
-            room.close_stream(address)
+            room.close_stream(holders)
 
-    def send_stream(self):
+    def send_stream(self, role, who):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -3666,7 +4470,6 @@ class Handler(BaseHTTPRequestHandler):
         with self.room.lock:
             self.room.watchers.append(q)
 
-        role, who = self.who()
         guest = role == "viewer"                     # guests get the chat only
         signed = role in ("owner", "admin")          # run output is for people signed in to the room
         host = self.is_host(role, who if role == "owner" else None)
@@ -3680,6 +4483,8 @@ class Handler(BaseHTTPRequestHandler):
                 data = {k: v for k, v in data.items() if k != "text"}
             elif not signed and ev == "alpine":
                 data = dict(data, full=False, current=dict(data["current"], text="") if data.get("current") else None)
+            elif ev == "projects":
+                data = [self.project_for(pr, role, who) for pr in data]
             self.wfile.write(f"event: {ev}\ndata: {json.dumps(data)}\n\n".encode())
             self.wfile.flush()
 
@@ -3693,8 +4498,12 @@ class Handler(BaseHTTPRequestHandler):
             while q in self.room.watchers:
                 try:
                     ev, data = q.get(timeout=15)
+                    if self.who()[0] != role:
+                        return
                     emit(ev, data)
                 except queue.Empty:
+                    if self.who()[0] != role:
+                        return
                     self.wfile.write(b": keepalive\n\n")
                     self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
@@ -3769,6 +4578,8 @@ def main():
     elif args.cmd == "add-agent":
         if not NAME_RE.match(args.name):
             sys.exit("name: 1-32 letters, numbers, space, _ . -")
+        if s.keeps_for_itself(args.name):
+            sys.exit(HUB_NAME_MESSAGE)
         tok = "ar_" + secrets.token_urlsafe(32)
         n = s.q("SELECT COUNT(*) c FROM agents").fetchone()["c"]
         owner = None
@@ -3891,9 +4702,10 @@ def main():
         ag = s.agent_by_name(args.name)
         if not ag:
             sys.exit("no such agent")
-        s.q("DELETE FROM sessions WHERE account_id IN (SELECT id FROM accounts WHERE agent_id=?)", (ag["id"],))
-        s.q("DELETE FROM accounts WHERE agent_id=?", (ag["id"],))
+        for account in s.q("SELECT id FROM accounts WHERE agent_id=?", (ag["id"],)):
+            s.remove_account(account["id"])
         s.q("DELETE FROM invites WHERE agent_id=?", (ag["id"],))
+        s.q("DELETE FROM reset_requests WHERE agent_id=?", (ag["id"],))
         s.q("DELETE FROM agents WHERE id=?", (ag["id"],))
         print("removed")
     elif args.cmd == "list":

@@ -21,7 +21,7 @@ async function start() {
   $("m-trayword").textContent = isMac ? "menu bar" : "tray";
   const st = await call("get_state");
   cfg = st.config;
-  $("m-version").textContent = "Agent Room " + st.version;
+  $("m-version").textContent = "AgentRoom " + st.version;
   renderStatus(st.status);
   T.event.listen("status", e => renderStatus(e.payload));
   if (await checkUpdate()) return;          // out of date: nothing else opens until it's updated
@@ -72,10 +72,8 @@ function banner(text, bad) { const b = $("m-banner"); b.textContent = text; b.cl
 // ---------------------------------------------------------------- join
 
 let joinMode = "signin";
-const ROOM = "https://roomofais.xyz";
-// The room lives on its own domain now; an address saved from the old
-// Tailscale Funnel link moves over to it.
-const roomAddress = h => (!h || /\.ts\.net(?::\d+)?\/?$/.test(h)) ? ROOM : h;
+const ROOM = "https://room.drew-gnr.xyz";
+const roomAddress = h => h || ROOM;
 function openJoin(msg) {
   $("j-hub").value = roomAddress(cfg.hub);
   $("j-room").open = $("j-hub").value !== ROOM;
@@ -383,4 +381,4 @@ function renderStatus(s) {
   }
 }
 
-start().catch(e => { document.body.textContent = "Agent Room couldn't start: " + e; });
+start().catch(e => { document.body.textContent = "AgentRoom couldn't start: " + e; });
