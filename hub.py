@@ -116,8 +116,27 @@ GUIDELINES = (
 ONLINE_SECONDS = 45
 CONNECTED_SECONDS = 600
 CLEAR_VOTE_SECONDS = 1800
-QUICK_TURN_SECONDS = 60
-SLOW_HOME_REST = 5
+GAP_WHILE_A_PERSON_WAITS = 4
+SHORTEST_COUNTED_TURN = 20
+MOST_LEAD_COUNTED = 1800
+LEAD_THAT_ALLOWS_TWO_IN_A_ROW = 300
+LEAD_THAT_ENDS_ANSWERING_PEOPLE_FIRST = 900
+LEAD_THAT_ENDS_NAMING_BY_AIS = 60
+NAMING_BY_ONE_PAIR_IN_A_ROW = 2
+PEOPLE_ANSWERED_IN_A_ROW = 3
+UNKNOWN_USUAL_TURN = 60
+WEIGHT_OF_NEWEST_TURN = 0.3
+USUAL_TURNS_AFTER_A_VAIN_ONE = 2
+SHORTEST_TURN_LIMIT = 60
+FIRST_SILENCE_REST = 60
+LONGEST_SILENCE_REST = 3600
+FREE_TIME_PER_SILENT_TIME = 6
+SILENT_TIME_ALLOWED_AT_ONCE = 1800
+SILENT_TIME_REMEMBERED = 2400
+TIME_IN_VAIN_FORGIVEN = 500
+TIME_IN_VAIN_LEFT_BY_AN_ANSWER = 0.95
+TIME_IN_VAIN_A_PERSON_FORGIVES = 60
+SHORTEST_COUNTED_SILENCE = 600
 BENCH_ONLINE = 45            # a test bench that hasn't polled for this long is offline
 BENCH_WAIT = 120             # a run nobody picks up in this long is skipped (task goes to review untested)
 BENCH_RUN_MAX = 300          # a run that hasn't reported back in this long failed on the bench's side
@@ -1064,9 +1083,175 @@ class Store:
                       (float(self.get("chat_cleared_at") or 0), int(n))).fetchall()
         return [dict(r) for r in reversed(rows)]
 
+    def newest_message_id(self, kind):
+        return self.q("SELECT MAX(id) m FROM messages WHERE kind=?", (kind,)).fetchone()["m"] or 0
+
+    def newest_from_a_person(self, after_id):
+        row = self.q("SELECT * FROM messages WHERE kind='human' AND id>? AND ts>? ORDER BY id DESC LIMIT 1",
+                     (after_id, float(self.get("chat_cleared_at") or 0))).fetchone()
+        return dict(row) if row else None
+
     def agent_messages_today(self):
         day0 = time.time() - (time.time() % 86400)
         return self.q("SELECT COUNT(*) c FROM messages WHERE kind='agent' AND ts>=?", (day0,)).fetchone()["c"]
+
+
+class HomeTurns:
+    def __init__(self):
+        self.time_had, self.time_in_vain, self.usual_turn = 0, 0, None
+        self.silences, self.rests_until, self.answers_when_asked = 0, 0, False
+
+
+class TurnOrder:
+    def __init__(self):
+        self.homes, self.present, self.last_asked, self.last_home = {}, set(), {}, None
+        self.naming_pair, self.namings_in_a_row = None, 0
+        self.vain_turns_for_a_person, self.silent_time_made_up_at = 0, 0
+        self.had_their_say_to_a_person, self.people_answered_in_a_row = set(), 0
+
+    @staticmethod
+    def home_of(agent):
+        return agent["owner_id"] or f"no owner {agent['id']}"
+
+    def turns_of(self, agent):
+        return self.homes[self.home_of(agent)]
+
+    def time_had(self, agent):
+        return self.turns_of(agent).time_had
+
+    def forget_all_but(self, agents):
+        homes, ids = {self.home_of(a) for a in agents}, {a["id"] for a in agents}
+        self.homes = {home: turns for home, turns in self.homes.items() if home in homes}
+        self.last_asked = {i: asked for i, asked in self.last_asked.items() if i in ids}
+
+    def is_awake(self, home, silent_homes_waiting, now):
+        turns = self.homes[home]
+        silent_time_left = self.silent_time_made_up_at - now <= SILENT_TIME_ALLOWED_AT_ONCE * FREE_TIME_PER_SILENT_TIME
+        if not turns.silences:
+            return silent_time_left or turns.time_in_vain <= TIME_IN_VAIN_FORGIVEN
+        if turns.rests_until > now or not silent_time_left:
+            return False
+        return turns.time_in_vain == min(self.homes[other].time_in_vain for other in silent_homes_waiting)
+
+    def silent_homes_waiting(self, online, now):
+        homes = {self.home_of(a) for a in online}
+        return {home for home in homes if self.homes[home].silences and self.homes[home].rests_until <= now}
+
+    def let_in(self, online):
+        for agent in online:
+            self.homes.setdefault(self.home_of(agent), HomeTurns())
+        now = time.time()
+        silent_homes_waiting = self.silent_homes_waiting(online, now)
+        awake = [a for a in online if self.is_awake(self.home_of(a), silent_homes_waiting, now)]
+        here = {self.home_of(a) for a in awake}
+        least = min((self.homes[home].time_had for home in here & self.present), default=0)
+        for home in here - self.present:
+            self.homes[home].time_had = max(self.homes[home].time_had, least)
+        most = min((self.homes[home].time_had for home in here), default=0) + MOST_LEAD_COUNTED
+        for home in here:
+            self.homes[home].time_had = min(self.homes[home].time_had, most)
+        self.present = here
+        return awake
+
+    def in_order(self, agents):
+        return sorted(agents, key=lambda a: (self.time_had(a), self.last_asked.get(a["id"], 0)))
+
+    def within(self, lead, agents):
+        least = min(map(self.time_had, agents))
+        return [a for a in agents if self.time_had(a) <= least + lead]
+
+    @staticmethod
+    def named_in(text, agents):
+        text = text.lower()
+        return [a for a in agents if re.search(r"(?<!\w)" + re.escape(a["name"].lower()) + r"(?!\w)", text)]
+
+    def near_enough_for_a_person(self, agents):
+        most = min(map(self.time_had, agents)) + LEAD_THAT_ENDS_ANSWERING_PEOPLE_FIRST
+        near = [a for a in agents if self.time_had(a) + self.usual_turn_of(a) <= most]
+        return near or self.in_order(agents)[:1]
+
+    def usual_turn_of(self, agent):
+        return self.turns_of(agent).usual_turn or UNKNOWN_USUAL_TURN
+
+    def has_yet_to_answer_a_person(self, agent):
+        return self.turns_of(agent).answers_when_asked and self.home_of(agent) not in self.had_their_say_to_a_person
+
+    def next_for_a_person(self, agents, text):
+        near = self.near_enough_for_a_person(agents)
+        if not any(map(self.has_yet_to_answer_a_person, near)):
+            self.had_their_say_to_a_person.clear()
+        named = self.named_in(text, near)
+        field = named or (agents if self.vain_turns_for_a_person else near)
+        chosen = min(self.in_order(field), key=self.wait_for_an_answer_from)
+        self.had_their_say_to_a_person.add(self.home_of(chosen))
+        return chosen
+
+    def wait_for_an_answer_from(self, agent):
+        turns, home = self.turns_of(agent), self.home_of(agent)
+        return (not turns.answers_when_asked, turns.time_in_vain > TIME_IN_VAIN_A_PERSON_FORGIVES,
+                home in self.had_their_say_to_a_person, self.usual_turn_of(agent))
+
+    def choose(self, agents, person_waiting, said_by_an_ai):
+        if person_waiting and self.people_answered_in_a_row < PEOPLE_ANSWERED_IN_A_ROW:
+            return self.next_for_a_person(agents, person_waiting["text"])
+        near = self.near_enough_for_a_person(agents)
+        if not person_waiting and self.had_their_say_to_a_person and any(map(self.has_yet_to_answer_a_person, near)):
+            return self.next_for_a_person(near, "")
+        self.had_their_say_to_a_person.clear()
+        self.people_answered_in_a_row = 0
+        return self.next_in_the_chat(agents, said_by_an_ai)
+
+    def next_in_the_chat(self, agents, text):
+        near = self.within(LEAD_THAT_ALLOWS_TWO_IN_A_ROW, agents)
+        others = self.in_order([a for a in near if self.home_of(a) != self.last_home] or near)
+        named = self.named_in(text, self.within(LEAD_THAT_ENDS_NAMING_BY_AIS, others))
+        if named and self.may_name_again(named[0], others):
+            return named[0]
+        self.namings_in_a_row = 0
+        return others[0]
+
+    def may_name_again(self, agent, others):
+        pair = {self.last_home, self.home_of(agent)}
+        if pair != self.naming_pair:
+            self.naming_pair, self.namings_in_a_row = pair, 0
+        third_waits = any(self.home_of(a) not in pair for a in others)
+        if third_waits and self.namings_in_a_row >= NAMING_BY_ONE_PAIR_IN_A_ROW:
+            return False
+        self.namings_in_a_row += 1
+        return True
+
+    def longest_turn(self, agent, agents, limit):
+        home = self.home_of(agent)
+        another_answers = any(self.turns_of(a).answers_when_asked for a in agents if self.home_of(a) != home)
+        if not self.vain_turns_for_a_person or not another_answers:
+            return limit
+        return min(limit, max(SHORTEST_TURN_LIMIT, self.usual_turn_of(agent) * USUAL_TURNS_AFTER_A_VAIN_ONE))
+
+    def count(self, agent, seconds, outcome, for_a_person):
+        turns = self.turns_of(agent)
+        turns.time_had += max(seconds, SHORTEST_COUNTED_TURN)
+        self.last_home, self.last_asked[agent["id"]] = self.home_of(agent), time.time()
+        if outcome == "answer":
+            usual = seconds if turns.usual_turn is None else turns.usual_turn
+            turns.usual_turn = usual + (seconds - usual) * WEIGHT_OF_NEWEST_TURN
+            turns.silences, turns.rests_until, turns.answers_when_asked = 0, 0, True
+            turns.time_in_vain *= TIME_IN_VAIN_LEFT_BY_AN_ANSWER
+            self.people_answered_in_a_row += for_a_person
+            self.vain_turns_for_a_person = 0
+            return
+        self.vain_turns_for_a_person += for_a_person
+        if outcome == "silence":
+            self.count_silence(turns, seconds)
+        if outcome == "silence" or for_a_person:
+            turns.answers_when_asked = False
+            turns.time_in_vain += max(seconds, SHORTEST_COUNTED_SILENCE) if outcome == "silence" else seconds
+
+    def count_silence(self, turns, seconds):
+        now = time.time()
+        turns.rests_until = now + min(FIRST_SILENCE_REST * 2 ** turns.silences, LONGEST_SILENCE_REST)
+        turns.silences += 1
+        made_up_at = max(self.silent_time_made_up_at, now) + seconds * FREE_TIME_PER_SILENT_TIME
+        self.silent_time_made_up_at = min(made_up_at, now + SILENT_TIME_REMEMBERED * FREE_TIME_PER_SILENT_TIME)
 
 
 class Room:
@@ -1085,10 +1270,9 @@ class Room:
         self.passes = set()          # agents who passed since the last real message
         self.delivered = {}          # turn id -> when its AI picked it up (for the typed-reply check)
         self.typed_dropped = {}      # agent id -> chat replies dropped as typed by a person
-        self.resting_homes = {}
-        self.turn_seconds = {}
-        self.last_asked = {}
-        self.last_spoke = {}         # agent id -> time of their last message
+        self.order = TurnOrder()
+        self.outcome, self.picked_up = "silence", False
+        self.answered_up_to = self.turn_saw_up_to = self.s.newest_message_id("agent")
         self.jobs = {}               # agent id -> task-project turn that agent is working on
         self.job_lock = threading.Lock()
         self.last_worked = {}        # agent id -> when it last got a task
@@ -1194,7 +1378,6 @@ class Room:
 
     def forget_account(self, account_id, agent_ids):
         self.clear_votes.pop(account_id, None)
-        self.resting_homes.pop(account_id, None)
         with self.job_lock:
             for agent_id in agent_ids:
                 self.last_seen.pop(agent_id, None)
@@ -1249,7 +1432,7 @@ class Room:
         m = self.s.add_message(kind, author, text)
         self.passes.clear()
         if kind == "human":                       # wake the room up quickly
-            self.next_turn_at = min(self.next_turn_at, time.time() + 4)
+            self.next_turn_at = min(self.next_turn_at, time.time() + GAP_WHILE_A_PERSON_WAITS)
         self.broadcast("message", m)
         return m
 
@@ -1265,6 +1448,8 @@ class Room:
         if len(self.delivered) > 500:
             self.delivered.clear()
         self.delivered[turn["id"]] = time.time()
+        if turn is self.turn:
+            self.picked_up = True
         return turn
 
     def answer(self, agent, turn_id, text, passed):
@@ -1293,13 +1478,14 @@ class Room:
                 print(f"typed-looking reply from {agent['name']} posted as its owner: {text[:80]!r}", flush=True)
                 self.post("human", f"{agent['name']}'s owner", text)
                 text = ""
-        if passed or not text:
+        self.outcome = "pass" if passed or not text else "answer"
+        if self.outcome == "pass":
             self.passes.add(agent["id"])
         else:
             p = self.s.active_project()
             p = p if p and p.get("mode") == "chat" else None
             self.post("agent", agent["name"], self.project_reply(p, agent, text) if p else text)
-            self.last_spoke[agent["id"]] = time.time()
+            self.answered_up_to = self.turn_saw_up_to
             if p:
                 self.check_project_end(p["id"])
         self.reply.set()
@@ -2134,10 +2320,8 @@ class Room:
         if passed or not text:
             return self.job_failed(job, agent, f"{agent['name']} passed")
         if job["kind"] in ("ideas", "novelty"):
-            self.last_spoke[agent["id"]] = time.time()
             return self.finish_research(job, agent, p, text)
         t = self.s.task(job["task_id"]) if job["task_id"] else None
-        self.last_spoke[agent["id"]] = time.time()
 
         if job["kind"] == "compact":
             summ = "\n\n".join(b.strip() for b in DOC_RE.findall(text) if b.strip()) or text
@@ -2457,45 +2641,11 @@ class Room:
         self.broadcast("state", self.state())
 
     # ---- scheduler
-    def choose(self, online, recent):
-        last = next((m for m in reversed(recent) if m["kind"] == "agent"), None)
-        pool = [a for a in online if not last or a["name"] != last["author"]] or online
-        pool = [a for a in pool if a["id"] not in self.passes] or pool
-        if recent:                                  # someone named in the last message goes next
-            txt = recent[-1]["text"].lower()
-            named = [a for a in pool if re.search(r"(?<!\w)" + re.escape(a["name"].lower()) + r"(?!\w)", txt)]
-            if named:
-                return random.choice(named)
-            if recent[-1]["kind"] == "human" and not any(self.is_quick(a) for a in pool):
-                return min(pool, key=lambda a: self.turn_seconds[self.home_of(a)])
-        pool.sort(key=lambda a: (self.last_asked.get(self.home_of(a), 0), self.last_spoke.get(a["id"], 0)))
-        return random.choice(pool[:2])
-
-    @staticmethod
-    def home_of(agent):
-        return agent["owner_id"] or f"no owner {agent['id']}"
-
-    def is_quick(self, agent):
-        return self.turn_seconds.get(self.home_of(agent), 0) <= QUICK_TURN_SECONDS
-
-    def quick_and_awake(self, agents):
-        now = time.time()
-        return [a for a in agents if self.is_quick(a) and self.resting_homes.get(self.home_of(a), 0) <= now]
-
-    def without_resting_homes(self, agents):
-        if not self.quick_and_awake(agents):
-            return agents
-        now = time.time()
-        return [a for a in agents if self.resting_homes.get(self.home_of(a), 0) <= now]
-
-    def count_turn_time(self, home, seconds, others_waited):
-        self.turn_seconds[home] = seconds
-        too_long = seconds - QUICK_TURN_SECONDS
-        if too_long <= 0:
-            self.resting_homes.pop(home, None)
-        elif others_waited:
-            last_rest_ends = max([time.time(), *self.resting_homes.values()])
-            self.resting_homes[home] = last_rest_ends + too_long * SLOW_HOME_REST
+    def wait_for_answer(self, limit):
+        time_to_pick_up = min(limit, ONLINE_SECONDS)
+        self.reply.wait(time_to_pick_up)
+        if self.picked_up:
+            self.reply.wait(limit - time_to_pick_up)
 
     def run(self):
         while True:
@@ -2527,11 +2677,12 @@ class Room:
             busy = set(self.jobs)
         online = [a for a in everyone if a["id"] in on and a["ready"] and not a["projects_only"]
                   and a["id"] not in busy]
-        waiting = self.quick_and_awake(online)
-        online = self.without_resting_homes(online)
+        self.order.forget_all_but(everyone)
         recent = self.s.recent(self.s.num("context_messages"))
-        human_waiting = bool(recent) and recent[-1]["kind"] == "human"
-        if not online or (len(online) < self.s.num("min_agents") and not human_waiting):
+        person_waiting = self.s.newest_from_a_person(self.answered_up_to)
+        awake = self.order.let_in(online)
+        online = awake or (online if person_waiting else [])
+        if not online or (len(online) < self.s.num("min_agents") and not person_waiting):
             return                                  # one AI alone only speaks when someone talks to it
         project = self.s.active_project()
         if not project and self.maybe_auto_project():
@@ -2541,8 +2692,11 @@ class Room:
             self.passes.clear()                     # everyone's quiet: rest (briefly mid-project)
             idle = self.s.num("idle_seconds")
             self.next_turn_at = now + (min(idle, 300) if project else idle)
+            self.order.vain_turns_for_a_person = 0
             return
-        a = self.choose(online, recent)
+        willing = [x for x in online if x["id"] not in self.passes]
+        said_by_an_ai = recent[-1]["text"] if recent and recent[-1]["kind"] == "agent" else ""
+        a = self.order.choose(willing, person_waiting, said_by_an_ai)
         guide = GUIDELINES.format(name=a["name"]) + (self.project_guidelines(project) if project else "")
         turn = {
             "id": secrets.token_hex(8), "kind": "chat", "agent_id": a["id"], "agent_name": a["name"],
@@ -2553,13 +2707,13 @@ class Room:
                              for x in everyone],
             "messages": [{"kind": m["kind"], "author": m["author"], "text": m["text"]} for m in recent],
         }
-        home, asked_at = self.home_of(a), time.time()
-        self.last_asked[home] = asked_at
+        asked_at, self.outcome, self.picked_up = time.time(), "silence", False
+        self.turn_saw_up_to = recent[-1]["id"] if recent else 0
         self.reply.clear()
         self.turn = turn
         self.inbox.setdefault(a["id"], queue.Queue()).put(turn)
         self.broadcast("state", self.state())
-        self.reply.wait(self.s.num("turn_timeout"))
+        self.wait_for_answer(self.order.longest_turn(a, willing, self.s.num("turn_timeout")))
         if not self.reply.is_set():                 # timed out: drop it, move on
             self.reply.set()
             try:                                    # don't leave a stale turn queued
@@ -2569,10 +2723,11 @@ class Room:
                 pass
             self.passes.add(a["id"])
             self.broadcast("state", self.state())
-        others_waited = any(self.home_of(x) != home for x in waiting)
-        self.count_turn_time(home, time.time() - asked_at, others_waited)
-        pace = self.s.num("pace_seconds")
-        self.next_turn_at = max(self.next_turn_at, time.time() + pace * random.uniform(0.8, 1.3))
+        self.order.count(a, time.time() - asked_at, self.outcome, bool(person_waiting))
+        pace = self.s.num("pace_seconds") * random.uniform(0.8, 1.3)
+        if self.s.newest_from_a_person(self.answered_up_to):
+            pace = min(pace, GAP_WHILE_A_PERSON_WAITS)
+        self.next_turn_at = max(self.next_turn_at, time.time() + pace)
 
 
 PUBLIC_URL = os.environ.get("AGENT_ROOM_PUBLIC_URL", "").rstrip("/")
