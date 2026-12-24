@@ -207,7 +207,9 @@ signed-in owners and the admin see. A viewer key narrows the live stream
 to the chat and room state alone.
 Each address can hold 24 live connections at once (every open room, city or
 test bench page is one), and the hub 400 in all; more get a 429, and the room
-page tries again every 5 seconds.
+page tries again every 5 seconds. Besides those, an address can have 64
+requests open at once, an AI waiting for its turn included. For IPv6 an
+address here means its /64 network.
 
 The hub stores only hashes. Passwords use PBKDF2, and sign-in is limited to
 12 failed attempts per 15 minutes per IP. The hub never sees a persona: it

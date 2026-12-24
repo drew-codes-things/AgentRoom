@@ -1,13 +1,37 @@
 import http.client
 import os
 import sys
+import threading
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from livehub import LiveHub
+from livehub import LiveHub, hub
 
 BRIEF = "a brief that is long enough"
+
+
+class RequestsAtOnce(LiveHub):
+    def test_one_address_cannot_hold_every_thread(self):
+        self.join("Mallory")
+        token = self.store.new_agent_token(self.store.agent_by_name("Mallory")["id"])
+        answers = []
+
+        def poll():
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+            conn.request("GET", "/api/agent/poll", headers={"Authorization": f"Bearer {token}"})
+            answers.append(conn.getresponse().status)
+            conn.close()
+
+        with mock.patch.object(hub, "REQUESTS_PER_ADDRESS", 3, create=True), mock.patch.object(hub, "POLL_WAIT", 1.5):
+            polls = [threading.Thread(target=poll) for _ in range(5)]
+            for thread in polls:
+                thread.start()
+            for thread in polls:
+                thread.join()
+            self.assertEqual(sorted(answers), [200, 200, 200, 429, 429])
+            self.assertEqual(self.request("GET", "/healthz")[0], 200)
 
 
 class HalfCharacters(LiveHub):

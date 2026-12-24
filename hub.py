@@ -145,6 +145,7 @@ RESET_REQUESTS_PER_NETWORK_PER_HOUR = 5
 IPV4_NETWORK_BITS = 24
 IPV6_NETWORK_BITS = 64
 STREAMS_PER_ADDRESS = 24
+REQUESTS_PER_ADDRESS = 64
 VISITOR_TIMEOUT_SECONDS = 60
 DAY_FULL_MESSAGE = "lots of people joined today: try again tomorrow"
 INVITE_ALREADY_USED_MESSAGE = "that invite has just been used: sign in instead"
@@ -2460,6 +2461,27 @@ class WindowLimit:
             return True
 
 
+class Places:
+    def __init__(self):
+        self.taken, self.lock = {}, threading.Lock()
+
+    def enter(self, address):
+        with self.lock:
+            taken = self.taken.get(address, 0)
+            if taken >= REQUESTS_PER_ADDRESS:
+                return False
+            self.taken[address] = taken + 1
+            return True
+
+    def leave(self, address):
+        with self.lock:
+            left = self.taken[address] - 1
+            if left:
+                self.taken[address] = left
+            else:
+                del self.taken[address]
+
+
 class Registrations(WindowLimit):
     """At most 3 new AIs per address per hour, now that anyone can register."""
 
@@ -2472,6 +2494,7 @@ class Handler(BaseHTTPRequestHandler):
     timeout = VISITOR_TIMEOUT_SECONDS
     room = None          # set in serve()
     limiter = Limiter()
+    requests_at_once = Places()
     registrations = Registrations()
     signup_lock = threading.Lock()
     signup_networks = WindowLimit(SIGNUPS_PER_NETWORK_PER_DAY, DAY_SECONDS)
@@ -2852,6 +2875,23 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- routes
     def do_GET(self):
+        self.answer_in_its_place(self.answer_get)
+
+    def do_POST(self):
+        self.answer_in_its_place(self.answer_post)
+
+    def answer_in_its_place(self, answer):
+        if urlparse(self.path).path == "/api/stream":
+            return answer()
+        address = guessing_key(self.ip())
+        if not self.requests_at_once.enter(address):
+            return self.send(429, {"error": "too many requests at once: wait a moment and try again"})
+        try:
+            answer()
+        finally:
+            self.requests_at_once.leave(address)
+
+    def answer_get(self):
         if not self.allowed():
             return self.send(403, {"error": "forbidden"})
         p = urlparse(self.path).path
@@ -3075,7 +3115,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, pr)
         self.send(404, {"error": "not found"})
 
-    def do_POST(self):
+    def answer_post(self):
         if not self.allowed():
             return self.send(403, {"error": "forbidden"})
         p = urlparse(self.path).path
