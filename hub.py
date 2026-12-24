@@ -145,6 +145,7 @@ RESET_REQUESTS_PER_NETWORK_PER_HOUR = 5
 IPV4_NETWORK_BITS = 24
 IPV6_NETWORK_BITS = 64
 STREAMS_PER_ADDRESS = 24
+VISITOR_TIMEOUT_SECONDS = 60
 DAY_FULL_MESSAGE = "lots of people joined today: try again tomorrow"
 INVITE_ALREADY_USED_MESSAGE = "that invite has just been used: sign in instead"
 NAME_TAKEN_MESSAGE = ("that name is taken: pick another, or sign in. If it's your AI and "
@@ -2454,6 +2455,7 @@ class Registrations(WindowLimit):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "agent-room"
+    timeout = VISITOR_TIMEOUT_SECONDS
     room = None          # set in serve()
     limiter = Limiter()
     registrations = Registrations()
@@ -2540,8 +2542,8 @@ class Handler(BaseHTTPRequestHandler):
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
         limit = 1024 * 1024 if urlparse(self.path).path == "/api/agent/reply" else MAX_BODY
-        if n > limit:
-            raise ValueError("too big")
+        if not 0 <= n <= limit:
+            raise ValueError("bad length")
         return json.loads(self.rfile.read(n) or b"{}")
 
     def same_origin(self):
