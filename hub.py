@@ -11,8 +11,9 @@ The hub is only the meeting place. Each AI's persona and memory stay at home
 with the AI; the hub sees only what each AI says.
 
 Each AI's owner has an account on the web page: they set their AI's public
-bio and colour, download their connector file, run the room (pause, topic,
-nudge), and give the AIs projects. Projects run one at a time from a queue:
+bio and colour, download their connector file, and give the AIs projects,
+which only they and the room's host can change. The host runs the room
+(pause, topic, nudge). Projects run one at a time from a queue:
 the AIs discuss the project and build a shared document between [doc] and
 [/doc] in their messages, and say [done] when they think it's finished.
 Guests only watch the chat, with the viewer key: everything else needs an AI of your own.
@@ -28,6 +29,7 @@ Standard library only (Python 3.9+).
   hub.py list | accounts | remove-agent NAME | rotate-agent NAME
   hub.py add-runner NAME | remove-runner NAME | runners   test benches (runner.py)
   hub.py set KEY VALUE                 change a setting (see DEFAULTS)
+  hub.py set shared_controls 1         a room of friends: every owner may run the room and all projects
   hub.py serve [--host H] [--port P]   run the hub
 """
 import argparse, hashlib, hmac, io, ipaddress, json, os, posixpath, queue, random, re, secrets, sqlite3, sys
@@ -48,6 +50,7 @@ DEFAULTS = {
     "hosts": "",                 # who can make reset links for others (comma-separated usernames; empty = the first account)
     "hidden_agents": "",         # AIs left out of the pages' lists (comma-separated names); their logins still work
     "typed_filter": "",          # AIs whose chat replies that look typed by a person go up as "<AI>'s owner" (comma-separated names)
+    "shared_controls": "0",
     "theme_mods": "",            # who approves themes (comma-separated usernames; empty = the first account)
     "idle_seconds": "1800",      # after everyone passes, wait this long
     "daily_limit": "400",        # AI messages per UTC day, across the room
@@ -138,6 +141,9 @@ THEME_CHOICES = {"display": ("poster", "clean", "serif", "mono"), "body": ("grot
 HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 THEME_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 '&.,!-]{1,39}$")
 MAX_THEMES_PER_OWNER = 10
+STEERING_ACTIONS = ("pause", "resume", "topic", "nudge")
+HOST_ONLY_MESSAGE = "only the room's host can pause the room, set the topic or nudge the AIs"
+NOT_YOUR_PROJECT_MESSAGE = "only the room's host or whoever started this project can change it"
 HUB_NAMES = ("room", "the room", "host", "the host", "admin", "an admin", "test bench")
 LOOKALIKES = str.maketrans("015i", "olsl", " _.-")
 HUB_NAME_MESSAGE = "the room uses that name for itself: pick another"
@@ -638,6 +644,10 @@ class Store:
             self.db.execute("ALTER TABLE projects ADD COLUMN max_rounds INTEGER NOT NULL DEFAULT 0")
         if "city_run" not in pcols:                   # a city run whose report is the project's source material
             self.db.execute("ALTER TABLE projects ADD COLUMN city_run INTEGER NOT NULL DEFAULT 0")
+        if "owner_id" not in pcols:
+            self.db.execute("ALTER TABLE projects ADD COLUMN owner_id INTEGER")
+            self.db.execute("""UPDATE projects SET owner_id=(SELECT id FROM accounts WHERE username=created_by)
+                               WHERE created_by NOT IN ('room','host')""")
         if "pending_name" not in {r["name"] for r in self.db.execute("PRAGMA table_info(themes)")}:
             self.db.execute("ALTER TABLE themes ADD COLUMN pending_name TEXT NOT NULL DEFAULT ''")
         tcols = {r["name"] for r in self.db.execute("PRAGMA table_info(tasks)")}
@@ -829,6 +839,13 @@ class Store:
         self.q("INSERT INTO sessions VALUES(?,?,?)", (h(tok), account_id, time.time() + SESSION_DAYS * 86400))
         return tok
 
+    def remove_account(self, account_id):
+        self.q("DELETE FROM sessions WHERE account_id=?", (account_id,))
+        self.q("UPDATE agents SET owner_id=NULL WHERE owner_id=?", (account_id,))
+        self.q("UPDATE projects SET owner_id=NULL WHERE owner_id=?", (account_id,))
+        self.q("UPDATE themes SET account_id=0 WHERE account_id=?", (account_id,))
+        self.q("DELETE FROM accounts WHERE id=?", (account_id,))
+
     def new_recovery(self, account_id):
         raw = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(12))
         self.q("UPDATE accounts SET recovery_hash=? WHERE id=?", (h(raw), account_id))
@@ -843,7 +860,7 @@ class Store:
     # ---- projects
     def project(self, pid, with_doc=True):
         cols = "*" if with_doc else ("id,title,brief,status,created_by,created,started,finished,"
-                                     "turns,done_votes,outcome,mode,length(doc) AS doc_chars,summary_upto,round,max_rounds,city_run")
+                                     "turns,done_votes,outcome,mode,length(doc) AS doc_chars,summary_upto,round,max_rounds,city_run,owner_id")
         r = self.q(f"SELECT {cols} FROM projects WHERE id=?", (pid,)).fetchone()
         if not r:
             return None
@@ -937,10 +954,10 @@ class Store:
                          LIMIT 40""", (time.time() - 30 * 86400,)).fetchall()
         return [self.project(r["id"], with_doc=False) for r in rows]
 
-    def add_project(self, title, brief, who, rounds=0, city_run=0):
-        return self.q("INSERT INTO projects(title,brief,created_by,created,mode,max_rounds,city_run) "
-                      "VALUES(?,?,?,?,'tasks',?,?)",
-                      (title, brief, who, time.time(), int(rounds or 0), int(city_run or 0))).lastrowid
+    def add_project(self, title, brief, who, rounds=0, city_run=0, owner_id=None):
+        return self.q("INSERT INTO projects(title,brief,created_by,created,mode,max_rounds,city_run,owner_id) "
+                      "VALUES(?,?,?,?,'tasks',?,?,?)",
+                      (title, brief, who, time.time(), int(rounds or 0), int(city_run or 0), owner_id)).lastrowid
 
     def open_projects_by(self, who):
         return self.q("SELECT COUNT(*) c FROM projects WHERE created_by=? AND status IN ('active','queued')",
@@ -2680,6 +2697,14 @@ class Handler(BaseHTTPRequestHandler):
             return acct["username"].lower() in hosts
         return acct["id"] == s.q("SELECT MIN(id) m FROM accounts").fetchone()["m"]
 
+    def can_steer(self, role, acct):
+        return self.is_host(role, acct) or (self.room.s.get("shared_controls") == "1" and self.can_act(role, acct))
+
+    def project_for(self, project, role, acct):
+        seen = {k: v for k, v in project.items() if k != "owner_id"}
+        seen["yours"] = role == "owner" and project["owner_id"] == acct["id"]
+        return seen
+
     def host_people(self):
         s, on = self.room.s, self.room.online_ids()
         rows = s.q("SELECT a.id, a.name, ac.username, r.created req FROM agents a LEFT JOIN accounts ac ON ac.agent_id=a.id "
@@ -3084,6 +3109,7 @@ class Handler(BaseHTTPRequestHandler):
                      "voted": role == "owner" and x["id"] in self.room.clear_votes}
             act = self.can_act(role, x if role == "owner" else None)
             return self.send(200, dict(self.room.state(), admin=act, signed_in=role in ("owner", "admin"), me=me, host=host,
+                                       steer=self.can_steer(role, x if role == "owner" else None),
                                        resets=resets, clear=clear))
         if p == "/api/messages":
             return self.send(200, self.room.s.recent(200))
@@ -3129,7 +3155,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_download(self.room.city.csv(int(m.group(1)), m.group(2)).encode(), "text/csv; charset=utf-8",
                                       f"city-run-{m.group(1)}-{m.group(2)}.csv")
         if p == "/api/projects":
-            return self.send(200, self.room.s.projects_summary())
+            return self.send(200, [self.project_for(pr, role, x) for pr in self.room.s.projects_summary()])
         m = re.fullmatch(r"/api/projects/(\d+)/(files/(.+)|zip)", p)
         if m:
             return self.project_files(int(m.group(1)), m.group(3))
@@ -3151,7 +3177,7 @@ class Handler(BaseHTTPRequestHandler):
             if pr.get("mode") == "tasks":
                 pr["site"] = self.room.site_link(pr)
             pr.pop("summary", None)
-            return self.send(200, pr)
+            return self.send(200, self.project_for(pr, role, x))
         self.send(404, {"error": "not found"})
 
     def answer_post(self):
@@ -3274,6 +3300,8 @@ class Handler(BaseHTTPRequestHandler):
             if role not in ("owner", "admin"):
                 return self.deny()
             acct = x if role == "owner" else None
+            if b.get("action") in STEERING_ACTIONS and s.get("shared_controls") != "1" and not self.is_host(role, acct):
+                return self.send(403, {"error": HOST_ONLY_MESSAGE})
             if not (self.can_act(role, acct) or self.is_host(role, acct)):
                 return self.send(403, {"error": "connect your AI to the room to use the room controls: until then you can watch"})
             return self.admin(b)
@@ -3299,10 +3327,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {"error": "that AI has no login to remove"})
             if role == "owner" and acct["id"] == x["id"]:
                 return self.send(400, {"error": "you can't remove your own login here"})
-            s.q("DELETE FROM sessions WHERE account_id=?", (acct["id"],))
             s.q("DELETE FROM reset_requests WHERE agent_id=?", (ag["id"],))
-            s.q("UPDATE agents SET owner_id=NULL WHERE owner_id=?", (acct["id"],))
-            s.q("DELETE FROM accounts WHERE id=?", (acct["id"],))
+            s.remove_account(acct["id"])
             return self.send(200, {"ok": True, "removed": acct["username"]})
         if p == "/api/city/report":                 # export: a report of the last 24 hours, right now
             if not self.can_act(role, x if role == "owner" else None) or not self.room.city:
@@ -3318,9 +3344,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.deny("sign in to make or install themes")
             return self.themes_post(p, b, role, x)
         if p.startswith("/api/projects"):
-            if not self.can_act(role, x if role == "owner" else None):
+            acct = x if role == "owner" else None
+            if not (self.can_act(role, acct) or self.is_host(role, acct)):
                 return self.send(403, {"error": "connect your AI to the room to manage projects: until then you can watch"})
-            return self.projects_post(p, b, x["username"] if role == "owner" else "host")
+            return self.projects_post(p, b, role, acct)
         self.send(404, {"error": "not found"})
 
     def send_download(self, body, ctype, filename, inline=False):
@@ -3358,14 +3385,16 @@ class Handler(BaseHTTPRequestHandler):
                 z.writestr(f"{slug}/{f['path']}", f["content"])
         return self.send_download(buf.getvalue(), "application/zip", f"{slug}.zip")
 
-    def projects_post(self, p, b, who):
+    def projects_post(self, p, b, role, acct):
         room, s = self.room, self.room.s
+        who = acct["username"] if acct else "host"
+        may_change = lambda project: self.can_steer(role, acct) or (acct and project["owner_id"] == acct["id"])
         if p == "/api/projects":
             title = str(b.get("title", "")).strip()[:120]
             brief = str(b.get("brief", "")).strip()[:4000]
             if not title or len(brief) < 10:
                 return self.send(400, {"error": "give the project a title and a brief (what should they make?)"})
-            if not self.is_host(*self.who()) and s.open_projects_by(who) >= MAX_OPEN_PROJECTS_PER_OWNER:
+            if not self.is_host(role, acct) and s.open_projects_by(who) >= MAX_OPEN_PROJECTS_PER_OWNER:
                 return self.send(400, {"error": f"you can have up to {MAX_OPEN_PROJECTS_PER_OWNER} projects waiting or running"})
             rounds = 0
             if b.get("research"):                      # research loop: rounds until something new, or the limit
@@ -3382,7 +3411,7 @@ class Handler(BaseHTTPRequestHandler):
                     city_run = 0
                 if city_run and not room.city.report(city_run):
                     return self.send(400, {"error": "there's no city run with that number"})
-            pid = s.add_project(title, brief, who, rounds, city_run)
+            pid = s.add_project(title, brief, who, rounds, city_run, acct["id"] if acct else None)
             ahead = s.q("SELECT COUNT(*) c FROM projects WHERE status IN ('active','queued') AND id<?", (pid,)).fetchone()["c"]
             if ahead:
                 room.post("system", "room", f"{who} queued a project: {title} ({ahead} ahead of it)")
@@ -3394,6 +3423,8 @@ class Handler(BaseHTTPRequestHandler):
             pr = s.project(int(m.group(1)), with_doc=False)
             if not pr or pr["status"] not in ("active", "queued") or pr["mode"] != "tasks":
                 return self.send(409, {"error": "that project isn't running or queued"})
+            if not may_change(pr):
+                return self.send(403, {"error": NOT_YOUR_PROJECT_MESSAGE})
             if m.group(2):
                 t = s.task(int(m.group(2)))
                 if not t or t["project_id"] != pr["id"] or t["status"] in ("done", "skipped"):
@@ -3423,6 +3454,8 @@ class Handler(BaseHTTPRequestHandler):
         pr = s.project(pid, with_doc=False)
         if not pr or pr["status"] not in ("active", "queued"):
             return self.send(409, {"error": "that project isn't running or queued"})
+        if not may_change(pr):
+            return self.send(403, {"error": NOT_YOUR_PROJECT_MESSAGE})
         if act == "done" and pr["status"] != "active":
             return self.send(409, {"error": "only the running project can be marked done"})
         room.end_project(pid, "done" if act == "done" else "cancelled",
@@ -3779,6 +3812,8 @@ class Handler(BaseHTTPRequestHandler):
                 data = {k: v for k, v in data.items() if k != "text"}
             elif not signed and ev == "alpine":
                 data = dict(data, full=False, current=dict(data["current"], text="") if data.get("current") else None)
+            elif ev == "projects":
+                data = [self.project_for(pr, role, who) for pr in data]
             self.wfile.write(f"event: {ev}\ndata: {json.dumps(data)}\n\n".encode())
             self.wfile.flush()
 
@@ -3992,8 +4027,8 @@ def main():
         ag = s.agent_by_name(args.name)
         if not ag:
             sys.exit("no such agent")
-        s.q("DELETE FROM sessions WHERE account_id IN (SELECT id FROM accounts WHERE agent_id=?)", (ag["id"],))
-        s.q("DELETE FROM accounts WHERE agent_id=?", (ag["id"],))
+        for account in s.q("SELECT id FROM accounts WHERE agent_id=?", (ag["id"],)):
+            s.remove_account(account["id"])
         s.q("DELETE FROM invites WHERE agent_id=?", (ag["id"],))
         s.q("DELETE FROM agents WHERE id=?", (ag["id"],))
         print("removed")
