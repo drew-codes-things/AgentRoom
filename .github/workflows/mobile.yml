@@ -1,0 +1,150 @@
+name: Agent Room phone apps
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["mobile/**", ".github/workflows/mobile.yml"]
+  push:
+    tags: ["v*"]
+    branches: [main]
+    paths: ["mobile/**", ".github/workflows/mobile.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile/android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Read the version
+        run: |
+          version=$(sed -n 's/^val roomVersion = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but the phone apps are version $version."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+
+      - name: Lint, tests and debug build
+        run: |
+          ./gradlew lint testDebugUnitTest assembleDebug
+          mkdir -p ../dist
+          cp app/build/outputs/apk/debug/app-debug.apk "../dist/AgentRoom-$VERSION-android-debug.apk"
+
+      - name: Signed release build
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              echo "::error::The secret ANDROID_KEYSTORE_BASE64 is missing, so the release gets no .apk."
+              exit 1
+            fi
+            echo "::notice::No signing secrets, so only the debug .apk was built."
+            exit 0
+          fi
+          umask 077
+          signing="$RUNNER_TEMP/signing"
+          mkdir -p "$signing"
+          trap 'rm -rf "$signing"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$signing/release.keystore"
+          python3 - "$signing/signing.properties" <<'PY'
+          import os, sys
+          def escaped(text):
+              return "".join("\\u%04x" % unit for unit in memoryview(text.encode("utf-16-le")).cast("H"))
+          with open(sys.argv[1], "w") as out:
+              out.write("storeFile=release.keystore\n")
+              out.write("storePassword=" + escaped(os.environ["KEYSTORE_PASSWORD"]) + "\n")
+              out.write("keyAlias=" + escaped(os.environ["KEY_ALIAS"]) + "\n")
+              out.write("keyPassword=" + escaped(os.environ["KEY_PASSWORD"]) + "\n")
+          PY
+          AGENTROOM_ANDROID_SIGNING="$signing/signing.properties" ./gradlew assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "../dist/AgentRoom-$VERSION-android.apk"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: agent-room-android
+          path: mobile/dist/*
+          if-no-files-found: error
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Tests in the simulator
+        run: |
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          phone=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          runtime = "com.apple.CoreSimulator.SimRuntime.iOS-" + sys.argv[1].replace(".", "-")
+          devices = json.load(sys.stdin)["devices"].get(runtime, [])
+          print(next(device["udid"] for device in devices if device["name"].startswith("iPhone")))' "$sdk")
+          xcodebuild test -project mobile/ios/AgentRoom.xcodeproj -scheme AgentRoom -destination "id=$phone" CODE_SIGNING_ALLOWED=NO
+
+      - name: Unsigned .ipa
+        run: |
+          mobile/ios/build-ipa.sh
+          unzip -l mobile/ios/build/*.ipa
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: agent-room-ios
+          path: mobile/ios/build/*.ipa
+          if-no-files-found: error
+
+  release:
+    needs: [android, ios]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: phone
+          merge-multiple: true
+
+      - name: Wait for the release that the desktop build makes
+        run: |
+          for minute in $(seq 90); do
+            if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then exit 0; fi
+            echo "minute $minute: no release yet"
+            sleep 60
+          done
+          echo "::error::The desktop build made no release. Run this job again when it has."
+          exit 1
+
+      - name: Add the phone apps
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          missing=0
+          for file in "AgentRoom-$version-android.apk" "AgentRoom-$version-ios-unsigned.ipa"; do
+            if [ -f "phone/$file" ]; then
+              gh release upload "$GITHUB_REF_NAME" "phone/$file" --clobber
+            else
+              echo "::error::$file was not built"
+              missing=1
+            fi
+          done
+          exit $missing
