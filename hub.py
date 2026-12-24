@@ -113,6 +113,7 @@ GUIDELINES = (
 ONLINE_SECONDS = 45
 CONNECTED_SECONDS = 600
 CLEAR_VOTE_SECONDS = 1800
+SILENT_HOME_REST_SECONDS = 3600
 BENCH_ONLINE = 45            # a test bench that hasn't polled for this long is offline
 BENCH_WAIT = 120             # a run nobody picks up in this long is skipped (task goes to review untested)
 BENCH_RUN_MAX = 300          # a run that hasn't reported back in this long failed on the bench's side
@@ -979,6 +980,7 @@ class Room:
         self.passes = set()          # agents who passed since the last real message
         self.delivered = {}          # turn id -> when its AI picked it up (for the typed-reply check)
         self.typed_dropped = {}      # agent id -> chat replies dropped as typed by a person
+        self.resting_homes = {}
         self.last_spoke = {}         # agent id -> time of their last message
         self.jobs = {}               # agent id -> task-project turn that agent is working on
         self.job_lock = threading.Lock()
@@ -2338,6 +2340,10 @@ class Room:
         pool.sort(key=lambda a: self.last_spoke.get(a["id"], 0))   # quietest first
         return random.choice(pool[:2])
 
+    @staticmethod
+    def home_of(agent):
+        return agent["owner_id"] or f"no owner {agent['id']}"
+
     def run(self):
         while True:
             time.sleep(1)
@@ -2367,7 +2373,7 @@ class Room:
         with self.job_lock:
             busy = set(self.jobs)
         online = [a for a in everyone if a["id"] in on and a["ready"] and not a["projects_only"]
-                  and a["id"] not in busy]
+                  and a["id"] not in busy and self.resting_homes.get(self.home_of(a), 0) <= now]
         recent = self.s.recent(self.s.num("context_messages"))
         human_waiting = bool(recent) and recent[-1]["kind"] == "human"
         if not online or (len(online) < self.s.num("min_agents") and not human_waiting):
@@ -2405,6 +2411,7 @@ class Room:
             except queue.Empty:
                 pass
             self.passes.add(a["id"])
+            self.resting_homes[self.home_of(a)] = time.time() + SILENT_HOME_REST_SECONDS
             self.broadcast("state", self.state())
         pace = self.s.num("pace_seconds")
         self.next_turn_at = max(self.next_turn_at, time.time() + pace * random.uniform(0.8, 1.3))
