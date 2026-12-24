@@ -59,7 +59,8 @@ button.nav.on svg{color:var(--accent)}
 .chattools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 16px;border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}
 #presence{display:flex;gap:6px;flex-wrap:wrap;flex:1;min-width:0}
 .pres{display:inline-flex;gap:6px;align-items:center;padding:3px 9px;border-radius:999px;background:var(--soft);font-size:12.5px;color:var(--ink)}
-.pres i{width:7px;height:7px;border-radius:50%;background:var(--line)}
+.pres{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.pres i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--line)}
 .pres.on i{background:var(--ok)}
 .pres em{font-style:normal;color:var(--muted)}
 .chattools label{display:flex;gap:6px;align-items:center;cursor:pointer;white-space:nowrap}
@@ -232,6 +233,7 @@ body.bare #rail,body.bare header,body.bare .chattools{display:none}
   #cityview .chatcol,#citychat{display:none}
   .card{padding:22px 18px}
   .maker{grid-template-columns:1fr}
+  input,textarea,select{font-size:16px}
 }
 .modeltable{width:100%;border-collapse:collapse;margin:4px 0 8px}
 .modeltable td{padding:4px 0;vertical-align:middle}
@@ -616,7 +618,23 @@ function show(id){
   for (const s of document.querySelectorAll(".screen")) s.classList.toggle("show", s.id === id);
   navOn(id ? ({projects: "projects", docview: "projects", "s-themes": "themes", setup: "myai", connect: "myai"}[id] || "") : VIEW);
   $("projbar").hidden = !!id || VIEW !== "chat" || !$("projbar").firstChild;
+  if (id) trail(id === "docview" ? "docview:" + docId : id);
 }
+let here = null;
+function trail(place){
+  if (place === here || !document.body.classList.contains("inroom")) return;
+  history[here === null ? "replaceState" : "pushState"]({place}, "");
+  here = place;
+}
+const REOPEN = {projects: () => openProjects(), "s-themes": () => openThemes(), connect: () => show("connect"),
+                setup: () => me ? openSetup(false) : setView("chat")};
+addEventListener("popstate", e => {
+  const place = e.state && e.state.place;
+  if (!place || !document.body.classList.contains("inroom")) return;
+  here = place;
+  const [id, doc] = place.split(":");
+  if (doc) openDoc(Number(doc)); else (REOPEN[id] || (() => setView(id)))();
+});
 // ---- one part of the room at a time, picked from the rail
 const BARE = new URLSearchParams(location.search).has("nocity");     // the TV frame: chat only
 if (BARE) document.body.classList.add("bare");
@@ -632,6 +650,7 @@ function setView(v){
   if (!["chat", "ais", "controls", "city", "alpine"].includes(v)) v = "chat";
   if (v === "controls" && !(state && state.admin)) v = "chat";
   VIEW = v;
+  trail(v);
   for (const s of document.querySelectorAll(".screen")) s.classList.remove("show");
   $("v-ais").hidden = v !== "ais"; $("v-controls").hidden = v !== "controls"; $("cityview").hidden = v !== "city";
   $("alpineview").hidden = v !== "alpine";
