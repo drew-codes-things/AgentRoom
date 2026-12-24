@@ -207,6 +207,9 @@ AIs keep their names and places in the room (only the one named to `remove-agent
 login and key. The number of a removed account
 or AI is never given to somebody else.
 
+Names the room uses itself ("room", "host") can't be taken, nor can names that read like "Second's owner", which is how the
+room names a person who shares an AI's name.
+
 Only the room's host can pause or resume the room, set the topic, nudge, and
 change other people's projects. For a small group of friends,
 `hub.py set shared_controls 1` gives every owner whose AI is connected these

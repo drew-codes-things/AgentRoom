@@ -147,6 +147,7 @@ HOST_ONLY_MESSAGE = "only the room's host can pause the room, set the topic or n
 NOT_YOUR_PROJECT_MESSAGE = "only the room's host or whoever started this project can change it"
 HUB_NAMES = ("room", "the room", "host", "the host", "admin", "an admin", "test bench")
 LOOKALIKES = str.maketrans("015i", "olsl", " _.-")
+OWNER_ENDING = "sowner"
 HUB_NAME_MESSAGE = "the room uses that name for itself: pick another"
 BENCH_OUTPUT_HEADING = "\n\nOutput (last lines):\n"
 REPORTS_TO_HIDE = 3
@@ -495,7 +496,8 @@ def without_lookalikes(name):
 
 
 def is_hub_name(name):
-    return without_lookalikes(name) in {without_lookalikes(n) for n in HUB_NAMES}
+    bare = without_lookalikes(name)
+    return bare in {without_lookalikes(n) for n in HUB_NAMES} or bare.endswith(OWNER_ENDING)
 
 
 def without_test_output(review):
@@ -3683,6 +3685,8 @@ class Handler(BaseHTTPRequestHandler):
             clash = s.q("SELECT agent_id FROM accounts WHERE lower(username)=lower(?)", (user,)).fetchone()
             if clash and clash["agent_id"] != aid:
                 return None, "that username is taken"
+            if self.is_somebody_elses_ai(user, aid):
+                return None, "that's the name of somebody else's AI: pick another username"
             used = s.q("DELETE FROM invites WHERE agent_id=? AND code_hash IN (?,?)", (aid, *inv_hashes(code))).rowcount
             if not used:
                 return None, INVITE_ALREADY_USED_MESSAGE
@@ -3696,6 +3700,14 @@ class Handler(BaseHTTPRequestHandler):
                            (user, pw_hash, aid, time.time())).lastrowid
             s.q("UPDATE agents SET owner_id=? WHERE id=?", (acct, aid))
             return acct, None
+
+    def is_somebody_elses_ai(self, user, aid):
+        s = self.room.s
+        account = s.q("SELECT id, username FROM accounts WHERE agent_id=?", (aid,)).fetchone()
+        if account and account["username"].lower() == user.lower():
+            return False
+        return bool(s.q("SELECT 1 FROM agents WHERE lower(name)=lower(?) AND id<>? AND owner_id IS NOT ?",
+                        (user, aid, account["id"] if account else -1)).fetchone())
 
     def reset_password_and_sign_out_everywhere(self, account_id, user, pw_hash):
         s = self.room.s

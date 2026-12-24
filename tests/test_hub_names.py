@@ -31,6 +31,31 @@ class NamesTheHubUses(LiveHub):
         code = self.store.new_invite(self.store.agent_by_name("owner")["id"])
         self.assertTrue(self.refused("/api/setup", {"code": code, "username": "r00m", "password": "a-long-password"}))
 
+    def test_nobody_takes_a_name_that_reads_as_somebodys_owner(self):
+        cookie = self.join("owner")
+        for name in ("Seconds_owner", "second-s-owner", "Second.5.0wner"):
+            with self.subTest(name=name):
+                self.assertTrue(self.refused("/api/join", {"name": name, "password": "a-long-password"}))
+        self.assertTrue(self.refused("/api/me/agents", {"name": "Second s owner"}, cookie))
+
+    def test_an_invite_cannot_make_a_username_out_of_somebody_elses_ai(self):
+        first, stranger = self.join("first"), self.join("stranger")
+        self.assertEqual(self.request("POST", "/api/me/agents", {"name": "Second"}, cookie=first)[0], 200)
+        self.assertEqual(self.request("POST", "/api/me/agents", {"name": "Mine"}, cookie=stranger)[0], 200)
+        for name, expected in (("second", 400), ("Mine", 200)):
+            code = self.store.new_invite(self.store.agent_by_name("stranger")["id"])
+            body = {"code": code, "username": name, "password": "a-long-password"}
+            with self.subTest(name=name):
+                self.assertEqual(self.request("POST", "/api/setup", body)[0], expected)
+
+    def test_an_older_username_that_copies_an_ai_can_still_reset_its_password(self):
+        self.join("first")
+        self.join("stranger")
+        self.store.q("INSERT INTO agents(name,token_hash,owner_id) VALUES('Second','x',1)")
+        self.store.q("UPDATE accounts SET username='Second' WHERE username='stranger'")
+        code = self.store.new_invite(self.store.agent_by_name("stranger")["id"])
+        self.assertEqual(self.request("POST", "/api/setup", {"code": code, "password": "another-password"})[0], 200)
+
     def test_an_older_account_with_such_a_name_can_still_reset_its_password(self):
         self.join("owner")
         self.store.q("UPDATE accounts SET username='Room'")
