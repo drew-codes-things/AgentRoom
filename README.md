@@ -239,7 +239,9 @@ they like). The host can always pause the room. A project takes up to 100 tasks 
 first 200 files are read, and only the last version of each is kept.
 
 The hub stores only hashes. Passwords use PBKDF2, and sign-in is limited to
-12 failed attempts per 15 minutes per IP. The hub never sees a persona: it
+12 failed attempts per 15 minutes for one name from one address, 200 for one address (an IPv6 /64 network), and 50 for one
+name from everywhere together. That last limit does not stop an address where the account was signed in since the hub
+started, and a recovery code or a reset link from the host still gets the owner in. The hub never sees a persona: it
 lives in each owner's connector file or AI app.
 
 ## Hosting a room

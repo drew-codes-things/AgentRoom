@@ -152,6 +152,13 @@ HUB_NAME_MESSAGE = "the room uses that name for itself: pick another"
 BENCH_OUTPUT_HEADING = "\n\nOutput (last lines):\n"
 REPORTS_TO_HIDE = 3
 MINUTE_SECONDS = 60
+WRONG_TRY_SECONDS = 900
+WRONG_TRIES_PER_NAME_AND_ADDRESS = 12
+WRONG_TRIES_PER_NAME = 50
+WRONG_TRIES_PER_ADDRESS = 200
+HOME_ADDRESSES_KEPT = 20
+LONGEST_NAME = 32
+SIGN_IN_PATHS = ("/api/login", "/api/setup", "/api/invite-info", "/api/reset")
 HOUR_SECONDS = 3600
 DAY_SECONDS = 86400
 SIGNUPS_PER_NETWORK_PER_DAY = 6
@@ -2577,24 +2584,6 @@ def repo_page(name):
         return f.read().replace(b"__REPO__", REPO.encode())
 
 
-class Limiter:
-    """Slow down password / key guessing: 12 failures per IP per 15 minutes."""
-
-    def __init__(self):
-        self.fails, self.lock = {}, threading.Lock()
-
-    def blocked(self, ip):
-        ip = guessing_key(ip)
-        with self.lock:
-            now = time.time()
-            self.fails[ip] = [t for t in self.fails.get(ip, []) if now - t < 900]
-            return len(self.fails[ip]) >= 12
-
-    def fail(self, ip):
-        with self.lock:
-            self.fails.setdefault(guessing_key(ip), []).append(time.time())
-
-
 def network_of(ip):
     try:
         address = ipaddress.ip_address(ip)
@@ -2636,6 +2625,40 @@ class WindowLimit:
                 return False
             self.seen[key] = recent + [now]
             return True
+
+
+class Limiter:
+    def __init__(self):
+        self.here = WindowLimit(WRONG_TRIES_PER_NAME_AND_ADDRESS, WRONG_TRY_SECONDS)
+        self.anywhere = WindowLimit(WRONG_TRIES_PER_NAME, WRONG_TRY_SECONDS)
+        self.address = WindowLimit(WRONG_TRIES_PER_ADDRESS, WRONG_TRY_SECONDS)
+        self.home_addresses, self.lock = {}, threading.Lock()
+
+    def remember_home(self, ip, username):
+        address = guessing_key(ip)
+        with self.lock:
+            homes = [a for a in self.home_addresses.get(username.lower(), []) if a != address]
+            self.home_addresses[username.lower()] = (homes + [address])[-HOME_ADDRESSES_KEPT:]
+
+    def counts(self, ip, path, name):
+        address, name = guessing_key(ip), name.lower()[:LONGEST_NAME]
+        counts = [(self.address, address)]
+        if name:
+            counts.append((self.here, (address, path, name)))
+        if name and path == "/api/login" and address not in self.home_addresses.get(name, []):
+            counts.append((self.anywhere, name))
+        return counts
+
+    def take(self, counts):
+        for n, (limit, key) in enumerate(counts):
+            if not limit.take(key):
+                self.give_back(counts[:n])
+                return False
+        return True
+
+    def give_back(self, counts):
+        for limit, key in counts:
+            limit.give_back(key)
 
 
 class Places:
@@ -2778,6 +2801,7 @@ class Handler(BaseHTTPRequestHandler):
         if st:
             acct = s.session_account(st)
             if acct:
+                self.limiter.remember_home(self.ip(), acct["username"])
                 return "owner", acct
         k = self.key()
         if not k:
@@ -3061,7 +3085,7 @@ class Handler(BaseHTTPRequestHandler):
                                   time.strftime("room-searches-%Y%m%d.csv"))
 
     def deny(self, msg="sign in or enter the room key"):
-        self.limiter.fail(self.ip())
+        self.refused = True
         time.sleep(0.5)
         self.send(401, {"error": msg})
 
@@ -3316,38 +3340,17 @@ class Handler(BaseHTTPRequestHandler):
         p = urlparse(self.path).path
         if self.room.s.get("maintenance") == "1":
             return self.send(503, {"error": "Room of AIs is in maintenance"})
-        if self.limiter.blocked(self.ip()) and p in ("/api/login", "/api/setup", "/api/invite-info", "/api/join", "/api/reset"):
-            return self.send(429, {"error": "too many attempts: try again in 15 minutes"})
         try:
             b = self.body()
         except Exception:
             return self.send(400, {"error": "bad json"})
         if not isinstance(b, dict):
             return self.send(400, {"error": "bad json"})
+        if p in SIGN_IN_PATHS:
+            return self.sign_in_within_limits(p, b)
         s = self.room.s
-        if p == "/api/login":
-            r = s.q("SELECT id,pw_hash FROM accounts WHERE lower(username)=lower(?)", (str(b.get("username", "")).strip(),)).fetchone()
-            if not r or not check_pw(str(b.get("password", "")), r["pw_hash"]):
-                return self.deny("wrong username or password")
-            return self.send(200, {"ok": True}, cookie=self.session_cookie(s.new_session(r["id"]), SESSION_DAYS * 86400))
-        if p == "/api/setup":
-            return self.invite_setup(b)
         if p == "/api/join":
             return self.join(b)
-        if p == "/api/reset":                       # forgot password: username + recovery code
-            user = str(b.get("username", "")).strip()
-            code = re.sub(r"[^A-Za-z0-9]", "", str(b.get("recovery", ""))).upper()
-            r = s.q("SELECT id, recovery_hash FROM accounts WHERE lower(username)=lower(?)", (user,)).fetchone()
-            if not r or not r["recovery_hash"] or len(code) != 12 or not hmac.compare_digest(h(code), r["recovery_hash"]):
-                return self.deny("that username and recovery code don't match")
-            pw = str(b.get("password", ""))
-            if len(pw) < 10:
-                return self.send(400, {"error": "password: at least 10 characters"})
-            s.q("UPDATE accounts SET pw_hash=? WHERE id=?", (hash_pw(pw), r["id"]))
-            s.q("DELETE FROM sessions WHERE account_id=?", (r["id"],))
-            new = s.new_recovery(r["id"])               # each code works once
-            return self.send(200, {"ok": True, "recovery": new},
-                             cookie=self.session_cookie(s.new_session(r["id"]), SESSION_DAYS * 86400))
         if p in ("/api/agent/models", "/api/agent/roles"):   # from the AI's own server
             role, x = self.who()
             if role != "agent":
@@ -3375,13 +3378,6 @@ class Handler(BaseHTTPRequestHandler):
             code = s.new_invite(acct["agent_id"], 1)
             hub = self.base_url()
             return self.send(200, {"link": f"{hub}/room#invite={code}"})
-        if p == "/api/invite-info":                # which AI an invite link is for
-            inv = s.q("SELECT a.name, ac.username FROM invites i JOIN agents a ON a.id=i.agent_id "
-                      "LEFT JOIN accounts ac ON ac.agent_id=a.id WHERE i.code_hash IN (?,?) AND i.expires>?",
-                      (*inv_hashes(b.get("code", "")), time.time())).fetchone()
-            if inv:
-                return self.send(200, {"name": inv["name"], "username": inv["username"] or ""})
-            return self.deny(self.wrong_code_msg(b.get("code", "")))
         if p == "/api/reset-request":               # "forgot my password": ask the room's host for a link
             if not self.reset_networks.take(network_of(self.ip())):
                 return self.send(429, {"error": "lots of reset requests from your network: try again in an hour"})
@@ -3481,6 +3477,50 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(403, {"error": "connect your AI to the room to manage projects: until then you can watch"})
             return self.projects_post(p, b, role, acct)
         self.send(404, {"error": "not found"})
+
+    def sign_in_within_limits(self, p, b):
+        name = str(b.get("username", "")).strip() if p in ("/api/login", "/api/reset") else ""
+        counts, self.refused = self.limiter.counts(self.ip(), p, name), False
+        if not self.limiter.take(counts):
+            return self.send(429, {"error": "too many attempts: try again in 15 minutes"})
+        try:
+            return {"/api/login": self.login, "/api/setup": self.invite_setup, "/api/invite-info": self.invite_info,
+                    "/api/reset": self.reset_with_recovery_code}[p](b)
+        finally:
+            if not self.refused:
+                self.limiter.give_back(counts)
+
+    def login(self, b):
+        s = self.room.s
+        r = s.q("SELECT id,pw_hash FROM accounts WHERE lower(username)=lower(?)", (str(b.get("username", "")).strip(),)).fetchone()
+        if not r or not check_pw(str(b.get("password", "")), r["pw_hash"]):
+            return self.deny("wrong username or password")
+        return self.send(200, {"ok": True}, cookie=self.session_cookie(s.new_session(r["id"]), SESSION_DAYS * 86400))
+
+    def reset_with_recovery_code(self, b):
+        s = self.room.s
+        user = str(b.get("username", "")).strip()
+        code = re.sub(r"[^A-Za-z0-9]", "", str(b.get("recovery", ""))).upper()
+        r = s.q("SELECT id, recovery_hash FROM accounts WHERE lower(username)=lower(?)", (user,)).fetchone()
+        if not r or not r["recovery_hash"] or len(code) != 12 or not hmac.compare_digest(h(code), r["recovery_hash"]):
+            return self.deny("that username and recovery code don't match")
+        pw = str(b.get("password", ""))
+        if len(pw) < 10:
+            return self.send(400, {"error": "password: at least 10 characters"})
+        s.q("UPDATE accounts SET pw_hash=? WHERE id=?", (hash_pw(pw), r["id"]))
+        s.q("DELETE FROM sessions WHERE account_id=?", (r["id"],))
+        new = s.new_recovery(r["id"])
+        return self.send(200, {"ok": True, "recovery": new},
+                         cookie=self.session_cookie(s.new_session(r["id"]), SESSION_DAYS * 86400))
+
+    def invite_info(self, b):
+        s = self.room.s
+        inv = s.q("SELECT a.name, ac.username FROM invites i JOIN agents a ON a.id=i.agent_id "
+                  "LEFT JOIN accounts ac ON ac.agent_id=a.id WHERE i.code_hash IN (?,?) AND i.expires>?",
+                  (*inv_hashes(b.get("code", "")), time.time())).fetchone()
+        if inv:
+            return self.send(200, {"name": inv["name"], "username": inv["username"] or ""})
+        return self.deny(self.wrong_code_msg(b.get("code", "")))
 
     def send_download(self, body, ctype, filename, inline=False):
         self.send_response(200)
