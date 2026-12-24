@@ -654,6 +654,7 @@ const REOPEN = {projects: () => openProjects(), "s-themes": () => openThemes(), 
 addEventListener("popstate", e => {
   const place = e.state && e.state.place;
   if (!place || here === null) return;
+  if (isRoomOfOldLogin) return enterAsNewLogin();
   $("searchbox").hidden = !e.state.searching;
   if (place === here && document.body.classList.contains("inroom")) return;
   returnToRoom();
@@ -865,10 +866,11 @@ $("f-login").onsubmit = async e => { e.preventDefault();
 $("f-invite").onsubmit = async e => { e.preventDefault();
   const code = $("ic").value;
   if (!await post("/api/setup", {code: code.trim(), username: $("iu").value.trim(), password: $("ip").value}, e.target)) return;
-  if ($("ic").value !== code) return;
+  if ($("ic").value !== code) { isRoomOfOldLogin = true; return; }
   inviting = false; key = ""; store.del("ar-key"); enterAsNewLogin(); };
+const cleanAddress = () => location.pathname + (new URLSearchParams(location.search).get("from") === "app" ? "?from=app" : "");
 function enterAsNewLogin() {
-  if (here === null) start(); else location.replace(location.pathname);
+  if (here === null) start(); else location.replace(cleanAddress());
 }
 $("ipshow").onchange = e => { $("ip").type = e.target.checked ? "text" : "password"; };
 // invite links: /#invite=CODE opens straight on "choose a login" with the code filled in
@@ -879,14 +881,14 @@ function showTab(name) {
   pane(name);
   const first = document.querySelector(`[data-pane="${name}"] input`); if (first) first.focus();
 }
-$("to-guest").onclick = e => { e.preventDefault(); inviting = false; store.set("ar-guest", "1"); start(); };   // watching needs no key
+$("to-guest").onclick = e => { e.preventDefault(); if (isRoomOfOldLogin) return enterAsNewLogin(); inviting = false; store.set("ar-guest", "1"); start(); };   // watching needs no key
 for (const a of document.querySelectorAll(".to-login")) a.onclick = e => { e.preventDefault(); showTab("login"); };
 // Old sign-up links (/room#join=CODE) and /room#register open on Register.
 const isRegisterLink = () => /^#(join=|register)/.test(location.hash);
 function openAddressLink() {
   const invite = inviteInAddress();
   if (!invite && !isRegisterLink()) return;
-  history.replaceState(here && {place: here}, "", location.pathname);
+  history.replaceState(here && {place: here}, "", cleanAddress());
   setTimeout(() => invite ? openInvite(invite[1]) : showTab("register"));
 }
 openAddressLink();
@@ -900,6 +902,7 @@ function showRecovery(code, then){
   $("recdone").onclick = () => { $("recbox").hidden = true; $("reccopy").textContent = "Copy"; if (then) then(); };
 }
 let inviting = false;
+let isRoomOfOldLogin = false;
 function returnToRoom() { inviting = false; document.body.classList.add("inroom"); }
 function closeBoxesOverRoom() {
   if (!$("askbox").hidden) $("ask-no").onclick();
@@ -1054,7 +1057,7 @@ async function signOut(e) {
   await post("/api/logout", {});
   key = ""; store.del("ar-key"); store.del("ar-guest");   // or a guest would go straight back in
   me = null; if (es) es.close(); cityOff();
-  location.replace(location.pathname);          // a clean page on the sign-in screen
+  location.replace(cleanAddress());          // a clean page on the sign-in screen
 }
 $("signout").onclick = signOut;
 $("rail-signout").onclick = signOut;

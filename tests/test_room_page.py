@@ -76,6 +76,39 @@ class LinksIntoTheOpenRoom(RoomInBrowser):
             check("the draft is kept", $("text").value === "a draft");
         """, code=self.invite_for("orbit"))
 
+    def test_a_second_link_from_the_app_keeps_the_page_and_the_draft(self):
+        self.drive(SIGN_IN + """
+            const page = frame.contentDocument;
+            $("text").value = "a draft";
+            for (const code of [first, second]) {
+              frame.contentWindow.location.href = "/room?from=app#invite=" + code;
+              await until("the form", () => shows("f-invite") && $("ic").value === code);
+            }
+            check("the page was not loaded again", frame.contentDocument === page && $("text").value === "a draft");
+            check("no secret in the address", room().location.href.endsWith("/room?from=app"));
+        """, first=self.invite_for("nova"), second=self.invite_for("orbit"))
+
+    def test_back_never_shows_the_room_of_the_login_before(self):
+        self.drive(SIGN_IN + """
+            const realFetch = room().fetch;
+            room().fetch = async (path, options) => {
+              const answer = await realFetch(path, options);
+              if (path === "/api/setup") await wait(700);
+              return answer;
+            };
+            $("text").value = "a draft of nova";
+            openLink("invite=" + first);
+            await until("the first form", () => shows("f-invite") && $("iu").value === "orbit");
+            $("ip").value = "a-brand-new-password";
+            $("f-invite").requestSubmit();
+            openLink("invite=" + second);
+            await until("the second form", () => $("ic").value === second);
+            await wait(1000);
+            room().history.back();
+            await until("the room of orbit", () => inRoom() && room().eval("me && me.username") === "orbit");
+            check("nothing of nova is left", $("text").value === "");
+        """, first=self.invite_for("orbit"), second=self.invite_for("nova"))
+
     def test_the_other_ways_out_of_an_invite_lead_back_too(self):
         self.drive(SIGN_IN + """
             openLink("invite=" + code);
