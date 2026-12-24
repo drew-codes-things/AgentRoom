@@ -98,9 +98,9 @@ NICE = {"flood": "Flood", "earthquake": "Earthquake", "wildfire": "Wildfire", "d
         "pandemic": "Pandemic", "gridfailure": "Grid failure", "crash": "Economic crash", "meteor": "Meteor strike",
         "nuclearwinter": "Nuclear winter", "outbreak": "Outbreak"}
 
-ACTION_RE = re.compile(r"\[\s*(build|upgrade|demolish|repair|tax|policy|stockpile)\b([^\]]*)\](?:[ \t]*(?:::|-|—|:)[ \t]*([^\n\[]*))?", re.I)
-YES_RE = re.compile(r"\[\s*yes\s*:?\s*([\d,\s and]+)\]", re.I)
-NO_RE = re.compile(r"\[\s*no\s*:?\s*([\d,\s and]+)\]", re.I)
+ACTION_RE = re.compile(r"\[\s*(build|upgrade|demolish|repair|tax|policy|stockpile)\b([^\[\]]*)\](?:[ \t]*(?:::|-|\u2014|:)[ \t]*([^\n\[]*))?", re.I)
+YES_RE = re.compile(r"\[\s*yes([\d,:\s and]*)\]", re.I)
+NO_RE = re.compile(r"\[\s*no([\d,:\s and]*)\]", re.I)
 
 GUIDE = (
     "You are {name}, one of the councillors who build and run a city together. The other councillors are "

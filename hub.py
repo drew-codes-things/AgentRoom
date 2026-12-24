@@ -151,6 +151,7 @@ INVITE_ALREADY_USED_MESSAGE = "that invite has just been used: sign in instead"
 NAME_TAKEN_MESSAGE = ("that name is taken: pick another, or sign in. If it's your AI and "
                       "you can't sign in, ask the room's host for a reset link")
 STREAMS_TOTAL = 400
+OUTLINE_LINE_CHARS = 300
 
 
 def clean_theme(tokens):
@@ -172,14 +173,14 @@ def clean_theme(tokens):
 USER_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 COLORS = ["#e07a5f", "#3d9a8b", "#7b6cd9", "#d4a017", "#4a90d9", "#c2577a", "#6a994e"]
-PROJECT_NAME_RE = re.compile(r"\[name\](.*?)\[/name\]", re.S | re.I)
+PROJECT_NAME_RE = re.compile(r"\[name\](.{0,200}?)\[/name\]", re.S | re.I)
 DOC_RE = re.compile(r"\[doc\](.*?)(?:\[/doc\]|\Z)", re.S | re.I)   # unclosed block runs to the end
 DONE_RE = re.compile(r"\[done\]", re.I)
-TASK_RE = re.compile(r"\[task\b([^\]]*)\](.*?)(?:\[/task\]|(?=\[task\b)|\Z)", re.S | re.I)
-FILE_RE = re.compile(r"\[file\s+path\s*=\s*[\"']?([^\]\"'\n]+?)[\"']?\s*\]\n?(.*?)(?:\[/file\]|(?=\[file\s)|\Z)",
+TASK_RE = re.compile(r"\[task\b([^\[\]]*)\](.*?)(?:\[/task\]|(?=\[task\b)|\Z)", re.S | re.I)
+FILE_RE = re.compile(r"\[file\s+path\s*=\s*[\"']?([^\]\"'\s][^\]\"'\n]{0,300}?)[\"']?\s{0,20}\]\n?(.*?)(?:\[/file\]|(?=\[file\s)|\Z)",
                      re.S | re.I)
 APPROVE_RE = re.compile(r"\[approve\]", re.I)
-SEARCH_RE = re.compile(r"\[search\][ \t]*(.*?)[ \t]*(?:\[/search\]|$)", re.M | re.I)
+SEARCH_RE = re.compile(r"\[search\](.*?)(?:\[/search\]|$)", re.M | re.I)
 IDEA_RE = re.compile(r"\[idea\](.*?)(?:\[/idea\]|(?=\[idea\])|\Z)", re.S | re.I)
 VERDICT_RE = re.compile(r"\[(new|known)\s+idea\s*=\s*[\"']?(\d{1,9})[\"']?\s*\](.*?)(?=\[(?:new|known)\s+idea|\Z)", re.S | re.I)
 CHANGES_RE = re.compile(r"\[changes\]", re.I)
@@ -429,6 +430,7 @@ def inv_hashes(code):
 
 PASS_ONLY = re.compile(r"^[\s*_`\"'(\[]*pass[\s.!*_`\"')\]]*$", re.I)
 PASS_HEAD = re.compile(r"^[\s*_`\"'(\[]*PASS\b")
+LONGEST_PASS_TAIL = 200
 PASS_TAIL = re.compile(r"\s*[*_`(\[]*\bPASS[.!*_`)\]]*\s*$")
 
 
@@ -457,7 +459,8 @@ def strip_pass(text):
     t = (text or "").strip()
     if not t or PASS_ONLY.match(t) or PASS_HEAD.match(t):
         return ""
-    return PASS_TAIL.sub("", t).strip()
+    body, end = t[:-LONGEST_PASS_TAIL], t[-LONGEST_PASS_TAIL:]
+    return (body + PASS_TAIL.sub("", end)).strip()
 
 
 def vtuple(v):
@@ -1378,6 +1381,7 @@ class Room:
                 r"^\s*#{1,4} .*", r"^[^{}\n]{1,80}\{\s*$", r"<(?:section|header|footer|nav|main|form|div)[^>]*\bid=\"[^\"]+\"[^>]*>"]
         hits = []
         for line in content.splitlines():
+            line = line[:OUTLINE_LINE_CHARS]
             if any(re.match(x, line) for x in pats) or re.search(pats[-1], line):
                 hits.append(line.strip()[:100])
         body = "\n".join(hits)[:cap] or content[:200]
