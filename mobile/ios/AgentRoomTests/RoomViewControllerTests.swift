@@ -49,6 +49,16 @@ final class RoomViewControllerTests: XCTestCase {
         XCTAssertEqual(screen.room, roomThatIsNotThere)
     }
 
+    func testAnInviteForTheOpenRoomLoadsItsPageAgain() async throws {
+        let (screen, _) = try openApp()
+        try await wait { screen.trouble == .unreachable }
+        let address = try XCTUnwrap(URL(string: startPage(of: roomThatIsNotThere)))
+        screen.page.loadSimulatedRequest(URLRequest(url: address), responseHTML: "<p>The room</p>")
+        try await wait { screen.trouble == nil && screen.troubleView.isHidden }
+        screen.open(try XCTUnwrap(readLink(roomThatIsNotThere + "/room#invite=abc")))
+        try await wait { screen.trouble == .unreachable }
+    }
+
     func testTheRoomSurvivesARestartAndABrokenSettingFallsBack() throws {
         let (_, store) = try openApp()
         XCTAssertEqual(store.room, roomThatIsNotThere)

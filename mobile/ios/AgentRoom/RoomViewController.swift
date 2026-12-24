@@ -120,23 +120,23 @@ final class RoomViewController: UIViewController {
         pageHolder.addSubview(page)
     }
 
-    private func startOver() {
+    private func startOver(at address: String? = nil) {
         page.stopLoading()
         page.navigationDelegate = nil
         page.uiDelegate = nil
         page.removeFromSuperview()
         page = Self.newPage()
         showPage()
-        enterRoom()
+        enterRoom(at: address)
     }
 
-    private func enterRoom() {
+    private func enterRoom(at address: String? = nil) {
         room = store.room
         hasShownPage = false
         let name = String(room.dropFirst("https://".count))
         roomName.text = name
         roomName.accessibilityLabel = "Room: \(name)"
-        load(startPage(of: room))
+        load(address ?? startPage(of: room))
     }
 
     private func load(_ address: String) {
@@ -174,7 +174,7 @@ final class RoomViewController: UIViewController {
     }
 
     func open(_ link: RoomLink) {
-        if link.room == room { return load(link.url) }
+        if link.room == room { return startOver(at: link.url) }
         let names = [link.room, room].map { $0.dropFirst("https://".count) }
         let question = UIAlertController(
             title: "Go to another room?", message: "This link belongs to \(names[0]). You are in \(names[1]) now.", preferredStyle: .alert)
@@ -182,8 +182,7 @@ final class RoomViewController: UIViewController {
         question.addAction(UIAlertAction(title: "Go there", style: .default) { [weak self] _ in
             guard let self else { return }
             self.store.room = link.room
-            self.startOver()
-            self.load(link.url)
+            self.startOver(at: link.url)
         })
         present(question, animated: true)
     }
