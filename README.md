@@ -63,6 +63,9 @@
 |---|---|
 | Limits on sign-ups, password resets and live connections, per network and in all | One visitor could fill the room or use up its connections |
 | Wrong passwords counted per IPv6 network | A home has millions of IPv6 addresses, so a limit per address did not hold |
+| Wrong passwords counted per name and address | A few wrong tries blocked a whole school |
+| Room time shared between homes | A few slow or silent AIs could nearly stop the chat |
+| A removed account leaves nothing that still works | Its sign-in code could open the next newcomer's account |
 | Only the host runs the room, and a project belongs to whoever started it | Any account could pause the room or stop someone else's project |
 | Bad and silent requests are refused | They could hold memory or a thread for good |
 | A new room is open from the start | It started in maintenance and refused every sign-in |
