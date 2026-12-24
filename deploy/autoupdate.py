@@ -8,7 +8,7 @@ backup goes back and the hub restarts on the old files.
 """
 import io, json, os, py_compile, shutil, subprocess, sys, tarfile, tempfile, time, urllib.request
 
-REPO = os.environ.get("AGENT_ROOM_REPO", "drew-codes-things/agent-room")
+REPO = os.environ.get("AGENT_ROOM_REPO", "drew-codes-things/AgentRoom")
 BRANCH = os.environ.get("AGENT_ROOM_BRANCH", "main")
 LIVE = "/opt/agent-room"
 STATE = "/var/lib/agent-room-update"

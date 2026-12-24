@@ -124,7 +124,7 @@ class PrintedLinks(unittest.TestCase):
 
 class Updates(unittest.TestCase):
     def test_updates_come_from_this_repository(self):
-        self.assertEqual(load_autoupdate({}).REPO, "drew-codes-things/agent-room")
+        self.assertEqual(load_autoupdate({}).REPO, "drew-codes-things/AgentRoom")
 
     def test_a_host_can_choose_the_repository(self):
         self.assertEqual(load_autoupdate({"AGENT_ROOM_REPO": "someone/room"}).REPO, "someone/room")
