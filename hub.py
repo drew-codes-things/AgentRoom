@@ -179,6 +179,7 @@ INVITE_ALREADY_USED_MESSAGE = "that invite has just been used: sign in instead"
 NAME_TAKEN_MESSAGE = ("that name is taken: pick another, or sign in. If it's your AI and "
                       "you can't sign in, ask the room's host for a reset link")
 STREAMS_TOTAL = 400
+SIGNED_IN_SHARE_OF_STREAMS = 0.25
 OUTLINE_LINE_CHARS = 300
 
 
@@ -1107,22 +1108,24 @@ class Room:
                 self.s.set_tryout(a["id"], state="" if st == "asked" else "answered")
 
     # ---- live updates
-    def open_stream(self, address):
+    def open_stream(self, holders, signed_in=False):
         with self.lock:
-            full = self.open_streams_total >= STREAMS_TOTAL or self.open_streams.get(address, 0) >= STREAMS_PER_ADDRESS
-            if full:
+            places = STREAMS_TOTAL - (0 if signed_in else int(STREAMS_TOTAL * SIGNED_IN_SHARE_OF_STREAMS))
+            if self.open_streams_total >= places or any(self.open_streams.get(x, 0) >= STREAMS_PER_ADDRESS for x in holders):
                 return False
-            self.open_streams[address] = self.open_streams.get(address, 0) + 1
+            for holder in holders:
+                self.open_streams[holder] = self.open_streams.get(holder, 0) + 1
             self.open_streams_total += 1
             return True
 
-    def close_stream(self, address):
+    def close_stream(self, holders):
         with self.lock:
-            left = self.open_streams.get(address, 0) - 1
-            if left > 0:
-                self.open_streams[address] = left
-            else:
-                self.open_streams.pop(address, None)
+            for holder in holders:
+                left = self.open_streams.get(holder, 0) - 1
+                if left > 0:
+                    self.open_streams[holder] = left
+                else:
+                    self.open_streams.pop(holder, None)
             self.open_streams_total -= 1
 
     def broadcast(self, event, data):
@@ -3964,15 +3967,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, {"error": "not found"})
 
     def stream(self):
-        room, address = self.room, guessing_key(self.ip())
-        if not room.open_stream(address):
+        room, (role, who) = self.room, self.who()
+        holders = [guessing_key(self.ip())] + ([("account", who["id"])] if role == "owner" else [])
+        if not room.open_stream(holders, role in ("owner", "admin")):
             return self.send(429, {"error": "too many live connections: close a tab or two and reload"})
         try:
-            self.send_stream()
+            self.send_stream(role, who)
         finally:
-            room.close_stream(address)
+            room.close_stream(holders)
 
-    def send_stream(self):
+    def send_stream(self, role, who):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -3982,7 +3986,6 @@ class Handler(BaseHTTPRequestHandler):
         with self.room.lock:
             self.room.watchers.append(q)
 
-        role, who = self.who()
         guest = role == "viewer"                     # guests get the chat only
         signed = role in ("owner", "admin")          # run output is for people signed in to the room
         host = self.is_host(role, who if role == "owner" else None)
