@@ -638,6 +638,8 @@ class Store:
             self.db.execute("ALTER TABLE projects ADD COLUMN max_rounds INTEGER NOT NULL DEFAULT 0")
         if "city_run" not in pcols:                   # a city run whose report is the project's source material
             self.db.execute("ALTER TABLE projects ADD COLUMN city_run INTEGER NOT NULL DEFAULT 0")
+        if "pending_name" not in {r["name"] for r in self.db.execute("PRAGMA table_info(themes)")}:
+            self.db.execute("ALTER TABLE themes ADD COLUMN pending_name TEXT NOT NULL DEFAULT ''")
         tcols = {r["name"] for r in self.db.execute("PRAGMA table_info(tasks)")}
         if "round" not in tcols:
             self.db.execute("ALTER TABLE tasks ADD COLUMN round INTEGER NOT NULL DEFAULT 1")
@@ -2704,6 +2706,7 @@ class Handler(BaseHTTPRequestHandler):
              "installs": r["installs"], "status": r["status"],
              "tokens": json.loads(r["tokens"]) if r["tokens"] else None}
         if mine:
+            d["name"] = r["pending_name"] or r["name"]
             d["pending"] = json.loads(r["pending"]) if r["pending"] else None
             d["note"] = r["note"]
         return d
@@ -2748,10 +2751,10 @@ class Handler(BaseHTTPRequestHandler):
                 if row["account_id"] != acct["id"]:
                     return self.send(403, {"error": "that's not your theme"})
                 if mod:                                  # moderators' own changes go straight out
-                    s.q("UPDATE themes SET name=?, tokens=?, pending='', status='approved', version=version+1, note='', updated=? WHERE id=?",
+                    s.q("UPDATE themes SET name=?, pending_name='', tokens=?, pending='', status='approved', version=version+1, note='', updated=? WHERE id=?",
                         (name, tok, now, tid))
                 else:
-                    s.q("UPDATE themes SET name=?, pending=?, note='', updated=? WHERE id=?", (name, tok, now, tid))
+                    s.q("UPDATE themes SET pending_name=?, pending=?, note='', updated=? WHERE id=?", (name, tok, now, tid))
                 return self.send(200, {"ok": True, "id": tid, "live": mod})
             n = s.q("SELECT COUNT(*) c FROM themes WHERE account_id=?", (acct["id"],)).fetchone()["c"]
             if n >= MAX_THEMES_PER_OWNER:
@@ -2785,10 +2788,11 @@ class Handler(BaseHTTPRequestHandler):
             if not row["pending"]:
                 return self.send(400, {"error": "nothing waiting on that theme"})
             if b.get("ok"):
-                s.q("UPDATE themes SET tokens=pending, pending='', status='approved', version=version+1, note='', reporters='[]', updated=? WHERE id=?",
-                    (time.time(), tid))
+                s.q("UPDATE themes SET name=COALESCE(NULLIF(pending_name,''),name), pending_name='', tokens=pending, pending='', "
+                    "status='approved', version=version+1, note='', reporters='[]', updated=? WHERE id=?", (time.time(), tid))
             else:
                 note = str(b.get("note", ""))[:200]
+                s.q("UPDATE themes SET pending_name='' WHERE id=?", (tid,))
                 if row["status"] == "hidden":          # reported theme: keep it off the list
                     s.q("UPDATE themes SET pending='', status='rejected', note=? WHERE id=?", (note or "removed after reports", tid))
                 elif row["tokens"]:                    # keep the last approved version live
@@ -2806,8 +2810,9 @@ class Handler(BaseHTTPRequestHandler):
             reps = set(json.loads(row["reporters"]))
             reps.add(acct["id"])
             hide = len(reps) >= REPORTS_TO_HIDE and row["status"] == "approved"
-            s.q("UPDATE themes SET reporters=?, status=?, pending=CASE WHEN ? THEN tokens ELSE pending END WHERE id=?",
-                (json.dumps(sorted(reps)), "hidden" if hide else row["status"], 1 if hide else 0, tid))
+            s.q("UPDATE themes SET reporters=?, status=?, pending=CASE WHEN ? THEN tokens ELSE pending END, "
+                "pending_name=CASE WHEN ? THEN '' ELSE pending_name END WHERE id=?",
+                (json.dumps(sorted(reps)), "hidden" if hide else row["status"], int(hide), int(hide), tid))
             return self.send(200, {"ok": True, "hidden": hide})
         if p == "/api/themes/delete":
             if not (mod or (role == "owner" and row["account_id"] == acct["id"])):
