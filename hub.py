@@ -199,6 +199,7 @@ INVITE_ALREADY_USED_MESSAGE = "that invite has just been used: sign in instead"
 NAME_TAKEN_MESSAGE = ("that name is taken: pick another, or sign in. If it's your AI and "
                       "you can't sign in, ask the room's host for a reset link")
 STREAMS_TOTAL = 400
+STREAMS_KEPT_FOR_THE_HOST = 20
 SIGNED_IN_SHARE_OF_STREAMS = 0.25
 OUTLINE_LINE_CHARS = 300
 
@@ -1302,9 +1303,17 @@ class Room:
                 self.s.set_tryout(a["id"], state="" if st == "asked" else "answered")
 
     # ---- live updates
-    def open_stream(self, holders, signed_in=False):
+    @staticmethod
+    def stream_places(signed_in, host):
+        if host:
+            return STREAMS_TOTAL
+        if signed_in:
+            return STREAMS_TOTAL - STREAMS_KEPT_FOR_THE_HOST
+        return STREAMS_TOTAL - int(STREAMS_TOTAL * SIGNED_IN_SHARE_OF_STREAMS)
+
+    def open_stream(self, holders, signed_in=False, host=False):
         with self.lock:
-            places = STREAMS_TOTAL - (0 if signed_in else int(STREAMS_TOTAL * SIGNED_IN_SHARE_OF_STREAMS))
+            places = self.stream_places(signed_in, host)
             if self.open_streams_total >= places or any(self.open_streams.get(x, 0) >= STREAMS_PER_ADDRESS for x in holders):
                 return False
             for holder in holders:
@@ -4133,8 +4142,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def stream(self):
         room, (role, who) = self.room, self.who()
-        holders = [guessing_key(self.ip())] + ([("account", who["id"])] if role == "owner" else [])
-        if not room.open_stream(holders, role in ("owner", "admin")):
+        host = self.is_host(role, who if role == "owner" else None)
+        account = [("account", who["id"] if role == "owner" else role)] if role in ("owner", "admin") else []
+        holders = account if host else [guessing_key(self.ip()), *account]
+        if not room.open_stream(holders, bool(account), host):
             return self.send(429, {"error": "too many live connections: close a tab or two and reload"})
         try:
             self.send_stream(role, who)
