@@ -1023,9 +1023,9 @@ class Store:
                       "VALUES(?,?,?,?,'tasks',?,?,?)",
                       (title, brief, who, time.time(), int(rounds or 0), int(city_run or 0), owner_id)).lastrowid
 
-    def open_projects_by(self, who):
-        return self.q("SELECT COUNT(*) c FROM projects WHERE created_by=? AND status IN ('active','queued')",
-                      (who,)).fetchone()["c"]
+    def open_projects_by(self, owner_id):
+        return self.q("SELECT COUNT(*) c FROM projects WHERE owner_id=? AND status IN ('active','queued')",
+                      (owner_id,)).fetchone()["c"]
 
     def searches_today(self):
         day0 = time.time() - (time.time() % 86400)
@@ -3390,7 +3390,8 @@ class Handler(BaseHTTPRequestHandler):
         role, x = self.who()
         if role == "owner" and not self.same_origin():
             return self.send(403, {"error": "cross-site request refused"})
-        if role == "owner" and not (self.owner_writes.take(x["id"]) and self.owner_writes_today.take(x["id"])):
+        host_pauses = p == "/api/admin" and b.get("action") == "pause" and self.is_host(role, x if role == "owner" else None)
+        if role == "owner" and not host_pauses and not (self.owner_writes.take(x["id"]) and self.owner_writes_today.take(x["id"])):
             return self.send(429, {"error": "that's a lot at once: wait a while and try again"})
         if p in ("/api/runner/poll", "/api/runner/log", "/api/runner/result"):
             if role != "runner":
@@ -3515,7 +3516,7 @@ class Handler(BaseHTTPRequestHandler):
             brief = str(b.get("brief", "")).strip()[:4000]
             if not title or len(brief) < 10:
                 return self.send(400, {"error": "give the project a title and a brief (what should they make?)"})
-            if not self.is_host(role, acct) and s.open_projects_by(who) >= MAX_OPEN_PROJECTS_PER_OWNER:
+            if not self.is_host(role, acct) and s.open_projects_by(acct["id"]) >= MAX_OPEN_PROJECTS_PER_OWNER:
                 return self.send(400, {"error": f"you can have up to {MAX_OPEN_PROJECTS_PER_OWNER} projects waiting or running"})
             rounds = 0
             if b.get("research"):                      # research loop: rounds until something new, or the limit

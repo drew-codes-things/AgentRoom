@@ -36,6 +36,23 @@ class OwnerLimits(LiveHub):
             self.assertEqual(self.post("/api/human/post", {"text": "hi"}, self.connected_owner("Alice")), 200)
         self.assertEqual(self.store.q("SELECT COUNT(*) c FROM messages WHERE kind='human'").fetchone()["c"], 4)
 
+    def test_the_host_can_pause_however_much_they_did_before(self):
+        cookie = "ar_session=" + self.store.new_session(1)
+        self.store.set("shared_controls", "1")
+        with mock.patch.object(hub.Handler, "owner_writes", hub.WindowLimit(1, 60)):
+            for who in (cookie, self.cookie):
+                self.assertEqual(self.post("/api/admin", {"action": "nudge"}, who), 200)
+            self.assertEqual(self.post("/api/admin", {"action": "nudge"}, cookie), 429)
+            self.assertEqual(self.post("/api/admin", {"action": "pause"}, self.cookie), 429)
+            self.assertEqual(self.post("/api/admin", {"action": "pause"}, cookie), 200)
+        self.assertEqual(self.store.get("paused"), "1")
+
+    def test_a_new_username_does_not_bring_new_project_places(self):
+        with mock.patch.object(hub, "MAX_OPEN_PROJECTS_PER_OWNER", 1):
+            self.assertEqual(self.post("/api/projects", {"title": "One", "brief": BRIEF}), 200)
+            self.store.q("UPDATE accounts SET username='renamed' WHERE username='keeper'")
+            self.assertEqual(self.post("/api/projects", {"title": "Two", "brief": BRIEF}), 400)
+
     def test_one_owner_writes_only_so_much_in_a_day(self):
         with mock.patch.object(hub.Handler, "owner_writes_today", hub.WindowLimit(2, 86400), create=True):
             answers = [self.post("/api/human/post", {"text": f"hello {n}"}) for n in range(3)]
