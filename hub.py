@@ -146,6 +146,7 @@ OWNER_WRITES_PER_MINUTE = 30
 OWNER_WRITES_PER_DAY = 2000
 MAX_OPEN_PROJECTS_PER_OWNER = 5
 MAX_TASKS_PER_PROJECT = 100
+MAX_FILES_PER_PROJECT = 200
 RESET_REQUESTS_PER_NETWORK_PER_HOUR = 5
 IPV4_NETWORK_BITS = 24
 IPV6_NETWORK_BITS = 64
@@ -2054,7 +2055,8 @@ class Room:
 
         if job["kind"] == "work":
             fmax, total_max = int(self.s.num("file_max_chars")), int(self.s.num("files_max_total"))
-            used = sum(f["size"] for f in self.s.files(p["id"]))
+            files = self.s.files(p["id"])
+            used, paths = sum(f["size"] for f in files), {f["path"] for f in files}
             wrote, skipped = [], []
             for path, content in FILE_RE.findall(text):
                 path = self.clean_path(path)
@@ -2064,7 +2066,10 @@ class Room:
                     skipped.append("a file with a bad name")
                 elif len(content) > fmax or used + len(content) > total_max:
                     skipped.append(f"{path} (too big)")
+                elif path not in paths and len(paths) >= MAX_FILES_PER_PROJECT:
+                    skipped.append(f"{path} (too many files)")
                 else:
+                    paths.add(path)
                     self.s.save_file(p["id"], path, content, agent["name"], t["seq"])
                     used += len(content)
                     wrote.append(path)
@@ -2075,7 +2080,7 @@ class Room:
                 doc, chat = chat, ""
             test = bool(self.bench_online()) and any(CODE_FILE_RE.search(x) for x in wrote)
             self.s.set_task(t["id"], status="testing" if test else "review", note=chat[:600],
-                            doc_part=doc or t["doc_part"], reviewer=None)
+                            doc_part=doc[: int(self.s.num("doc_max_chars"))] or t["doc_part"], reviewer=None)
             if test:                                 # the test bench runs it before anyone reviews it
                 self.s.q("INSERT INTO runs(project_id,task_id,task_seq,title,author,round,created) VALUES(?,?,?,?,?,?,?)",
                          (p["id"], t["id"], t["seq"], t["title"], agent["name"], t["rounds"] + 1, time.time()))

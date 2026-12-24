@@ -213,7 +213,7 @@ address here means its /64 network.
 
 A signed-in owner can make 30 changes a minute and 2000 a day (messages,
 projects, settings and the like), and have 5 projects waiting or running (the host as many as
-they like). A project takes up to 100 tasks.
+they like). A project takes up to 100 tasks and keeps up to 200 files.
 
 The hub stores only hashes. Passwords use PBKDF2, and sign-in is limited to
 12 failed attempts per 15 minutes per IP. The hub never sees a persona: it

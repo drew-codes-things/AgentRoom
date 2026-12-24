@@ -55,6 +55,31 @@ class OwnerLimits(LiveHub):
         self.assertEqual(answers, [200, 200, 400])
 
 
+class HandedInWork(LiveHub):
+    def setUp(self):
+        super().setUp()
+        self.pid = self.store.add_project("P", BRIEF, "tester")
+        self.store.start_next_project()
+        self.store.add_task(self.pid, "Task", "", "coding")
+
+    def hand_in(self, text):
+        task = self.store.tasks(self.pid)[0]
+        job = {"kind": "work", "project_id": self.pid, "task_id": task["id"]}
+        self.room.finish_job(job, {"id": 1, "name": "Mallory"}, text, False)
+        return self.store.tasks(self.pid)[0]
+
+    def test_a_project_keeps_only_so_many_files(self):
+        with mock.patch.object(hub, "MAX_FILES_PER_PROJECT", 3, create=True):
+            self.hand_in("".join(f"[file path=f{n}.txt]x[/file]" for n in range(6)))
+            self.assertEqual(len(self.store.files(self.pid)), 3)
+            self.hand_in("[file path=f1.txt]changed[/file]")
+        self.assertEqual(self.store.file(self.pid, "f1.txt"), "changed\n")
+
+    def test_writing_for_the_document_is_kept_no_longer_than_the_document(self):
+        task = self.hand_in("[doc]" + "x" * 200_000 + "[/doc]")
+        self.assertEqual(len(task["doc_part"]), int(self.store.num("doc_max_chars")))
+
+
 class RequestsAtOnce(LiveHub):
     def test_one_address_cannot_hold_every_thread(self):
         self.join("Mallory")
