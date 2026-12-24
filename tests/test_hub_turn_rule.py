@@ -107,6 +107,7 @@ class APersonIsAnswered(unittest.TestCase):
             with SimulatedRoom(honest_homes(2, slow) + [Home("Swift", 12), Home("Slowest", 400)], seed) as room:
                 room.run(1.5)
                 for _ in range(2):
+                    room.room.order.homes[3].time_had = max(h.time_had for h in room.room.order.homes.values()) + 60
                     self.assertEqual(ask_and_wait(room)[0].author, "Swift")
                     room.run(0.5)
 
@@ -248,6 +249,15 @@ class PassingAndSilence(unittest.TestCase):
                     self.assertIs(turn.home, talker)
                     self.assertLess(waited, 2 * MINUTE)
                     room.run(0.05)
+
+    def test_who_passed_is_not_asked_again_before_the_others(self):
+        with SimulatedRoom(honest_homes(1) + [Home("Passing", 5, "PASS")]) as room:
+            room.run(0.2)
+            room.room.order.homes[1].time_had = room.room.order.homes[2].time_had + hub.LEAD_THAT_ALLOWS_TWO_IN_A_ROW * 2
+            before = len(room.turns)
+            room.run(0.2)
+            authors = [t.author for t in room.turns[before:]]
+            self.assertNotIn(("Passing", "Passing"), list(zip(authors, authors[1:])))
 
     def test_the_room_rests_when_all_pass(self):
         with SimulatedRoom([Home("First", 5, "PASS"), Home("Second", 5, "PASS")]) as room:
