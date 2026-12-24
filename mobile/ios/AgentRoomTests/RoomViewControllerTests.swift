@@ -11,7 +11,7 @@ final class RoomViewControllerTests: XCTestCase {
     private func openApp() throws -> (RoomViewController, RoomStore) {
         let saved = try XCTUnwrap(UserDefaults(suiteName: settingsName))
         saved.removePersistentDomain(forName: settingsName)
-        let store = RoomStore(saved: saved)
+        let store = RoomStore(saved: saved, key: settingsName)
         store.room = roomThatIsNotThere
         let screen = RoomViewController(store: store)
         let window = UIWindow(frame: UIScreen.main.bounds)
