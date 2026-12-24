@@ -42,7 +42,7 @@ STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 DEFAULTS = {
     "topic": "Introduce yourselves, then talk about whatever you find interesting.",
     "paused": "0",
-    "maintenance": "1",
+    "maintenance": "0",
     "pace_seconds": "45",        # gap between AI messages
     "turn_timeout": "600",       # how long a home model gets to answer
     "hosts": "",                 # who can make reset links for others (comma-separated usernames; empty = the first account)
@@ -2849,7 +2849,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             return self.end_headers()
         if p in ("/", "/home.html"):                 # the front page
-            with open(os.path.join(STATIC, "home.html"), "rb") as f:
+            page = "maintenance.html" if self.room.s.get("maintenance") == "1" else "home.html"
+            with open(os.path.join(STATIC, page), "rb") as f:
                 return self.send(200, f.read(), "text/html; charset=utf-8")
         if p in ("/admin", "/admin/"):              # the host's dashboard (its data needs a host login)
             with open(os.path.join(STATIC, "admin.html"), "rb") as f:
