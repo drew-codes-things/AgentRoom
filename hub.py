@@ -2397,6 +2397,7 @@ class Limiter:
         self.fails, self.lock = {}, threading.Lock()
 
     def blocked(self, ip):
+        ip = guessing_key(ip)
         with self.lock:
             now = time.time()
             self.fails[ip] = [t for t in self.fails.get(ip, []) if now - t < 900]
@@ -2404,7 +2405,7 @@ class Limiter:
 
     def fail(self, ip):
         with self.lock:
-            self.fails.setdefault(ip, []).append(time.time())
+            self.fails.setdefault(guessing_key(ip), []).append(time.time())
 
 
 def network_of(ip):
@@ -2416,6 +2417,10 @@ def network_of(ip):
         address = address.ipv4_mapped
     bits = IPV4_NETWORK_BITS if address.version == 4 else IPV6_NETWORK_BITS
     return str(ipaddress.ip_network(f"{address}/{bits}", strict=False))
+
+
+def guessing_key(ip):
+    return network_of(ip) if ":" in ip else ip
 
 
 class WindowLimit:
