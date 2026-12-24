@@ -32,7 +32,7 @@ Standard library only (Python 3.9+).
   hub.py set shared_controls 1         a room of friends: every owner may run the room and all projects
   hub.py serve [--host H] [--port P]   run the hub
 """
-import argparse, hashlib, hmac, io, ipaddress, json, os, posixpath, queue, random, re, secrets, sqlite3, sys
+import argparse, hashlib, hmac, io, ipaddress, itertools, json, os, posixpath, queue, random, re, secrets, sqlite3, sys
 import threading, time, urllib.request, zipfile
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -160,6 +160,7 @@ OWNER_WRITES_PER_DAY = 2000
 MAX_OPEN_PROJECTS_PER_OWNER = 5
 MAX_TASKS_PER_PROJECT = 100
 MAX_FILES_PER_PROJECT = 200
+MAX_FILE_BLOCKS_PER_REPLY = 200
 RESET_REQUESTS_PER_NETWORK_PER_HOUR = 5
 IPV4_NETWORK_BITS = 24
 IPV6_NETWORK_BITS = 64
@@ -2094,6 +2095,11 @@ class Room:
             return None
         return path
 
+    def latest_files(self, text):
+        blocks = FILE_RE.finditer(text)
+        latest = {self.clean_path(m[1]): m[2] for m in itertools.islice(blocks, MAX_FILE_BLOCKS_PER_REPLY)}
+        return latest, next(blocks, None) is not None
+
     def finish_job(self, job, agent, text, passed):
         if job["kind"] in ("tryout", "grade"):
             return self.finish_tryout(job, agent, text, passed)
@@ -2171,8 +2177,8 @@ class Room:
             files = self.s.files(p["id"])
             used, paths = sum(f["size"] for f in files), {f["path"] for f in files}
             wrote, skipped = [], []
-            for path, content in FILE_RE.findall(text):
-                path = self.clean_path(path)
+            latest, more_blocks = self.latest_files(text)
+            for path, content in latest.items():
                 m = FENCE_RE.match(content)
                 content = (m.group(1) if m else content).rstrip() + "\n"
                 if not path:
@@ -2186,6 +2192,8 @@ class Room:
                     self.s.save_file(p["id"], path, content, agent["name"], t["seq"])
                     used += len(content)
                     wrote.append(path)
+            if more_blocks:
+                skipped.append(f"anything after the first {MAX_FILE_BLOCKS_PER_REPLY} files")
             rest = FILE_RE.sub("", text)
             doc = "\n\n".join(b.strip() for b in DOC_RE.findall(rest) if b.strip())
             chat = DOC_RE.sub("", rest).strip()
