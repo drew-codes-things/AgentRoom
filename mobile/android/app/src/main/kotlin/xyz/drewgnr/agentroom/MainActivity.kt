@@ -39,8 +39,7 @@ class MainActivity : Activity() {
     private lateinit var page: WebView
     private lateinit var room: String
     private lateinit var wantedPage: String
-    private var trouble: Trouble? = null
-    private var hasShownPage = false
+    private val progress = PageProgress()
     private var isNight = false
     private var fileToSave: PageFile? = null
 
@@ -117,7 +116,7 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.retry).setOnClickListener { load(wantedPage) }
         findViewById<Button>(R.id.trouble_settings).setOnClickListener { openSettings() }
         if (::room.isInitialized) showRoomName()
-        showTrouble(trouble)
+        showProgress()
     }
 
     private fun colourSystemBars() {
@@ -155,7 +154,7 @@ class MainActivity : Activity() {
     }
 
     private fun reload(): Boolean {
-        if (trouble == null) page.reload() else load(wantedPage)
+        if (progress.trouble == null) page.reload() else load(wantedPage)
         return true
     }
 
@@ -182,7 +181,7 @@ class MainActivity : Activity() {
 
     private fun enterRoom() {
         room = store.room
-        hasShownPage = false
+        progress.startOver()
         showRoomName()
         load(RoomRules.startPage(room))
     }
@@ -194,7 +193,7 @@ class MainActivity : Activity() {
     }
 
     private fun forgetTrouble() {
-        trouble = null
+        progress.load()
         findViewById<TextView>(R.id.trouble_title).setText(R.string.connecting)
         findViewById<TextView>(R.id.trouble_message).text = ""
         findViewById<View>(R.id.retry).isEnabled = false
@@ -219,8 +218,13 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun showTrouble(problem: Trouble?) {
-        trouble = problem
+    private fun showTrouble(problem: Trouble) {
+        progress.fail(problem)
+        showProgress()
+    }
+
+    private fun showProgress() {
+        val problem = progress.trouble
         findViewById<View>(R.id.trouble).visibility = if (problem == null) View.GONE else View.VISIBLE
         page.visibility = if (problem == null) View.VISIBLE else View.INVISIBLE
         if (problem == null) return
@@ -330,7 +334,7 @@ class MainActivity : Activity() {
             when (RoomRules.decide(url, room, source)) {
                 LinkDecision.IN_APP -> return false
                 LinkDecision.OUTSIDE -> openOutside(url)
-                LinkDecision.REFUSED -> if (request.isForMainFrame && !hasShownPage) showTrouble(Trouble.MOVED)
+                LinkDecision.REFUSED -> if (request.isForMainFrame && !progress.isRoomOnShow) showTrouble(Trouble.MOVED)
             }
             return true
         }
@@ -357,9 +361,7 @@ class MainActivity : Activity() {
 
         override fun onPageFinished(view: WebView, url: String) {
             CookieManager.getInstance().flush()
-            if (trouble != null) return
-            hasShownPage = true
-            showTrouble(null)
+            if (progress.finish()) showProgress()
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
