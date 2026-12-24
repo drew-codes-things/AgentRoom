@@ -12,7 +12,7 @@ from unittest import mock
 from livehub import LiveHub, hub
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ROOM = "https://room.drew-gnr.xyz"
+ROOM = "https://room.roomofais.xyz"
 REPO = "drew-codes-things/AgentRoom"
 VERSION = "0.7.5"
 UPDATE_KEY = ("dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJDNDEwMUE2OTBCMENFRUUKUldUdXpyQ1FwZ0ZCdk9n"
@@ -189,7 +189,7 @@ class NoOriginalAddress(unittest.TestCase):
                           if f.endswith((".html", ".js", ".py", ".rs", ".md", ".yml", ".sh", ".example", ".service"))]
         names += ["desktop/src-tauri/tauri.conf.json"]
         found = [f"{name}: {line.strip()[:120]}" for name in names for line in read(name).splitlines()
-                 if re.search(r"roomofais\.xyz|skep13", line) and "Jacob Matthews" not in line]
+                 if re.search(r"(?<!//room\.)roomofais\.xyz|skep13", line) and "Jacob Matthews" not in line]
         self.assertEqual(found, [])
 
     def test_the_readme_offers_no_download_of_the_original(self):

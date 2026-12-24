@@ -31,7 +31,7 @@ private struct Address {
     var origin: String { "https://" + host + (port == httpsPort ? "" : ":\(port)") }
 }
 
-let defaultRoom = "https://room.drew-gnr.xyz"
+let defaultRoom = "https://room.roomofais.xyz"
 private let httpsPort = 443
 private let maxPort = 65535
 private let maxPortDigits = 5

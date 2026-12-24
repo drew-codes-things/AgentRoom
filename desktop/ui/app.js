@@ -72,7 +72,7 @@ function banner(text, bad) { const b = $("m-banner"); b.textContent = text; b.cl
 // ---------------------------------------------------------------- join
 
 let joinMode = "signin";
-const ROOM = "https://room.drew-gnr.xyz";
+const ROOM = "https://room.roomofais.xyz";
 const roomAddress = h => h || ROOM;
 function openJoin(msg) {
   $("j-hub").value = roomAddress(cfg.hub);

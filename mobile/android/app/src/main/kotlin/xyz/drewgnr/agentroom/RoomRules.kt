@@ -14,7 +14,7 @@ enum class LinkSource { TAPPED, MOVED, FRAME }
 data class RoomLink(val room: String, val url: String)
 
 object RoomRules {
-    const val DEFAULT_ROOM = "https://room.drew-gnr.xyz"
+    const val DEFAULT_ROOM = "https://room.roomofais.xyz"
     private const val HTTPS = "https"
     private const val HTTPS_PORT = 443
     private const val MAX_PORT = 65535

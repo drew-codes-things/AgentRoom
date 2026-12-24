@@ -28,7 +28,7 @@ address	https://room.example.net:65536	BAD_NAME
 address	https://room.example.net:99999999999999999999	BAD_NAME
 address	https://room.example.net:	BAD_NAME
 address	https://room.example.net:80a	BAD_NAME
-address	https://room.drew-gnr.xyz@evil.test	HAS_USERNAME
+address	https://room.roomofais.xyz@evil.test	HAS_USERNAME
 address	https://user:pass@room.example.net	HAS_USERNAME
 page	https://room.example.net/room	IN_APP
 page	https://ROOM.example.net:443/admin	IN_APP
