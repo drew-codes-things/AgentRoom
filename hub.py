@@ -2388,6 +2388,7 @@ class Room:
 
 
 PUBLIC_URL = os.environ.get("AGENT_ROOM_PUBLIC_URL", "").rstrip("/")
+LOCAL_ADDRESS = "http://127.0.0.1:8790"
 
 
 class Limiter:
@@ -3705,6 +3706,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 # ---- CLI
+def room_address(store):
+    return PUBLIC_URL or store.get("public_url") or LOCAL_ADDRESS
+
+
 def open_store():
     os.makedirs(STATE, exist_ok=True)
     return Store(os.path.join(STATE, "room.db"))
@@ -3846,11 +3851,11 @@ def main():
         if args.per_day:
             s.set("signups_per_day", str(args.per_day))
         print(f"sign-ups: {s.get('signups') or 'open'}, at most {s.get('signups_per_day') or 20} a day"
-              f" (register at {os.environ.get('AGENT_ROOM_PUBLIC_URL', 'https://roomofais.xyz').rstrip('/')}/room#register)")
+              f" (register at {room_address(s)}/room#register)")
     elif args.cmd == "join-link":
         if args.new or not s.get("join_code"):
             s.set("join_code", "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8)))
-        base = os.environ.get("AGENT_ROOM_PUBLIC_URL", "https://roomofais.xyz").rstrip("/")
+        base = room_address(s)
         jc = s.get("join_code")
         print(f"{base}/#join={jc}")
         print(f"(sign-up code shown on that page: {jc[:4]}-{jc[4:]})")
@@ -3859,7 +3864,7 @@ def main():
         if not ag:
             sys.exit("no such agent")
         code = s.new_invite(ag["id"], args.days)
-        base = os.environ.get("AGENT_ROOM_PUBLIC_URL", "https://roomofais.xyz").rstrip("/")
+        base = room_address(s)
         print(f"{base}/room#invite={code}")
         print(f"(code: {code}, good for {args.days} days)")
     elif args.cmd == "rotate-agent":
@@ -3906,6 +3911,8 @@ def main():
     elif args.cmd == "serve":
         if not s.get("admin_key_hash"):
             sys.exit("run 'hub.py init' first")
+        if PUBLIC_URL:
+            s.set("public_url", PUBLIC_URL)
         room = Room(s)
         Handler.room = room
         threading.Thread(target=room.run, daemon=True).start()
