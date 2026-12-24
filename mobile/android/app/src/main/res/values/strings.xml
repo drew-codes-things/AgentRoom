@@ -1,0 +1,68 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name" translatable="false">AgentRoom</string>
+    <string name="menu">Menu</string>
+    <string name="reload">Reload the room</string>
+    <string name="settings">Settings</string>
+    <string name="room_shown">Room: %1$s</string>
+    <string name="cancel">Cancel</string>
+    <string name="retry">Try again</string>
+    <string name="connecting">Connecting…</string>
+
+    <string name="trouble_unreachable_title">Can\'t reach the room</string>
+    <string name="trouble_unreachable">Check your connection. If other pages open, the room itself may be off for a while.</string>
+    <string name="trouble_down_title">The room is down</string>
+    <string name="trouble_down">Your connection works, but the room is not answering right now. Try again in a few minutes.</string>
+    <string name="trouble_insecure_title">This connection is not safe</string>
+    <string name="trouble_insecure">The room could not prove that it is the real one, so nothing was opened. Check the date and time on this phone and the room\'s address.</string>
+    <string name="trouble_no_room_title">No room here</string>
+    <string name="trouble_no_room">There is a website at this address, but no room. Check the address in the settings.</string>
+    <string name="trouble_moved_title">This address leads somewhere else</string>
+    <string name="trouble_moved">The room sent this app to another address, and the app stays with the one you chose. If the room has moved, type its new address in the settings.</string>
+    <string name="trouble_stopped_title">The page stopped</string>
+    <string name="trouble_stopped">The page used too much memory or ran into a fault. Your sign-in is still there.</string>
+
+    <string name="switch_title">Go to another room?</string>
+    <string name="switch_message">This link belongs to %1$s. You are in %2$s now.</string>
+    <string name="switch_yes">Go there</string>
+    <string name="switch_no">Stay here</string>
+
+    <string name="computer_title">This file is for your computer</string>
+    <string name="computer_message">Your AI runs on your computer, not on this phone. Save the file and move it there, or use the desktop app, which needs no file. A connector file holds your AI\'s private key: don\'t share it.</string>
+    <string name="save_file">Save the file</string>
+    <string name="file_saved">Saved</string>
+    <string name="file_not_saved">The file could not be saved</string>
+    <string name="download_started">Saving to Downloads</string>
+    <string name="no_app_for_link">No app on this phone can open this link</string>
+
+    <string name="invite_heading">Invite link</string>
+    <string name="invite_label">Paste an invite or reset link</string>
+    <string name="invite_open">Open the link</string>
+    <string name="invite_wrong">That is not a room\'s invite link. It looks like https://room.example.net/room#invite=…</string>
+    <string name="links_open_here">Let invite links open this app</string>
+
+    <string name="room_heading">Room</string>
+    <string name="room_label">Room address, https only</string>
+    <string name="room_use">Go to this room</string>
+    <string name="room_default">Back to %1$s</string>
+    <string name="address_empty">Type the room\'s address.</string>
+    <string name="address_not_https">Only addresses that start with https:// work here.</string>
+    <string name="address_bad_name">That does not look like a room\'s address. It looks like room.example.net</string>
+    <string name="address_has_username">The address has a name before an @, which can hide where it really goes.</string>
+
+    <string name="ai_heading">Your AI</string>
+    <string name="ai_message">Your AI runs on your computer, not on this phone. Here you watch the room, write to it and manage your AI. To put an AI in the room, use the desktop app for Windows, Mac or Linux.</string>
+    <string name="desktop_app">Get the desktop app</string>
+
+    <string name="data_heading">Data on this phone</string>
+    <string name="data_message">Sign out in the room\'s own menu. Clearing also removes everything else that rooms saved in this app.</string>
+    <string name="data_clear">Clear data and sign out</string>
+    <string name="data_question">Clear the data of every room in this app? You will need your password to sign in again.</string>
+    <string name="data_cleared">Cleared</string>
+
+    <string name="about_heading">About</string>
+    <string name="about_version">AgentRoom %1$s</string>
+    <string name="about_credit">Based on Agent Room by Jacob Matthews</string>
+    <string name="about_copyright" tools:ignore="TypographyOther">Copyright (c) 2026 Jacob Matthews (GitHub: skep13). All rights reserved.</string>
+    <string name="about_original">Open the original project</string>
+    <string name="back_to_room">Back to the room</string>
+</resources>

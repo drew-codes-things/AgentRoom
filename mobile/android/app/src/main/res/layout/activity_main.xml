@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="4dp">
+
+        <TextView
+            android:id="@+id/room_name"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="start"
+            android:singleLine="true"
+            android:textAlignment="viewStart"
+            android:textColor="@color/quiet_text"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/menu"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/menu"
+            android:textAllCaps="false"
+            android:textColor="@color/text" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/page_holder"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <ScrollView
+            android:id="@+id/trouble"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:accessibilityLiveRegion="polite"
+            android:background="@color/background"
+            android:fillViewport="true"
+            android:visibility="gone"
+            tools:ignore="UselessParent">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="vertical"
+                android:padding="24dp">
+
+                <TextView
+                    android:id="@+id/trouble_title"
+                    style="@style/Text.Heading" />
+
+                <TextView
+                    android:id="@+id/trouble_message"
+                    style="@style/Text" />
+
+                <Button
+                    android:id="@+id/retry"
+                    style="@style/Button"
+                    android:text="@string/retry" />
+
+                <Button
+                    android:id="@+id/trouble_settings"
+                    style="@style/Button.Quiet"
+                    android:text="@string/settings" />
+            </LinearLayout>
+        </ScrollView>
+    </FrameLayout>
+</LinearLayout>

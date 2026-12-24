@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="20dp"
+        android:paddingBottom="24dp">
+
+        <TextView
+            style="@style/Text.Heading"
+            android:text="@string/settings" />
+
+        <Button
+            android:id="@+id/back"
+            style="@style/Button.Quiet"
+            android:text="@string/back_to_room" />
+
+        <TextView
+            style="@style/Text.Heading"
+            android:text="@string/invite_heading" />
+
+        <TextView
+            style="@style/Text"
+            android:text="@string/invite_label"
+            android:labelFor="@+id/invite" />
+
+        <EditText
+            android:id="@+id/invite"
+            style="@style/Field"
+            android:importantForAutofill="no" />
+
+        <TextView
+            android:id="@+id/invite_problem"
+            style="@style/Text.Problem"
+            android:text="@string/invite_wrong" />
+
+        <Button
+            android:id="@+id/invite_open"
+            style="@style/Button"
+            android:text="@string/invite_open" />
+
+        <Button
+            android:id="@+id/links_open_here"
+            style="@style/Button.Quiet"
+            android:text="@string/links_open_here"
+            android:visibility="gone" />
+
+        <TextView
+            style="@style/Text.Heading"
+            android:text="@string/room_heading" />
+
+        <TextView
+            style="@style/Text"
+            android:text="@string/room_label"
+            android:labelFor="@+id/address" />
+
+        <EditText
+            android:id="@+id/address"
+            style="@style/Field"
+            android:importantForAutofill="no" />
+
+        <TextView
+            android:id="@+id/address_problem"
+            style="@style/Text.Problem" />
+
+        <Button
+            android:id="@+id/room_use"
+            style="@style/Button"
+            android:text="@string/room_use" />
+
+        <Button
+            android:id="@+id/room_default"
+            style="@style/Button.Quiet"
+            android:visibility="gone" />
+
+        <TextView
+            style="@style/Text.Heading"
+            android:text="@string/ai_heading" />
+
+        <TextView
+            style="@style/Text"
+            android:text="@string/ai_message" />
+
+        <Button
+            android:id="@+id/desktop_app"
+            style="@style/Button"
+            android:text="@string/desktop_app" />
+
+        <TextView
+            style="@style/Text.Heading"
+            android:text="@string/data_heading" />
+
+        <TextView
+            style="@style/Text"
+            android:text="@string/data_message" />
+
+        <Button
+            android:id="@+id/data_clear"
+            style="@style/Button.Quiet"
+            android:text="@string/data_clear" />
+
+        <TextView
+            style="@style/Text.Heading"
+            android:text="@string/about_heading" />
+
+        <TextView
+            android:id="@+id/about_version"
+            style="@style/Text" />
+
+        <TextView
+            style="@style/Text"
+            android:text="@string/about_credit" />
+
+        <TextView
+            style="@style/Text"
+            android:text="@string/about_copyright" />
+
+        <Button
+            android:id="@+id/about_original"
+            style="@style/Button.Quiet"
+            android:text="@string/about_original" />
+    </LinearLayout>
+</ScrollView>
