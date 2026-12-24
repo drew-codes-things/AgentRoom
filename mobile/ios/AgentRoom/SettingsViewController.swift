@@ -87,12 +87,12 @@ final class SettingsViewController: UIViewController {
     }
 
     private func roomParts() -> [UIView] {
-        let usual = Look.button("Back to \(defaultRoom.dropFirst("https://".count))") { [weak self] in self?.use(defaultRoom) }
-        usual.isHidden = store.room == defaultRoom
-        return [
+        let parts = [
             Look.heading("Room"), Look.label("Room address, https only"), address, addressProblem,
-            Look.button("Go to this room", isMain: true) { [weak self] in self?.useTypedRoom() }, usual,
+            Look.button("Go to this room", isMain: true) { [weak self] in self?.useTypedRoom() },
         ]
+        if store.room == defaultRoom { return parts }
+        return parts + [Look.button("Back to \(defaultRoom.dropFirst("https://".count))") { [weak self] in self?.use(defaultRoom) }]
     }
 
     private func aiParts() -> [UIView] {
