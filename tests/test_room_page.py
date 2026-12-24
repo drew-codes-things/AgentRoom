@@ -179,5 +179,55 @@ class BackWithSearchOpen(RoomInBrowser):
         """)
 
 
+@unittest.skipUnless(CHROME, "needs Chrome")
+class WhenTheApiFails(RoomInBrowser):
+    def setUp(self):
+        super().setUp()
+        self.join_ready("nova")
+
+    def test_somebody_signed_in_can_try_again_and_gets_no_sign_in_form(self):
+        self.drive("""
+            await send("/api/login", {username: "nova", password: "a-long-password"});
+            for (const status of [503, 429, "cut", "page"]) {
+              await failWith(status);
+              visit("/room?from=app");
+              await until("the message at " + status, () => shows("unreachable"));
+              check("no sign-in form at " + status, !shows("gate"));
+              $("try-again").click();
+              await until("one more try is over", () => !$("try-again").disabled);
+              check("still the message at " + status, shows("unreachable"));
+              await failWith(0);
+              $("try-again").click();
+              await until("the room is open after " + status, inRoom);
+            }
+        """)
+
+    def test_a_short_failure_keeps_the_guest_key(self):
+        self.drive("""
+            localStorage.setItem("ar-key", "admin-key");
+            await failWith(503);
+            visit("/room?from=app");
+            await until("the message", () => shows("unreachable"));
+            check("the key is kept", localStorage.getItem("ar-key") === "admin-key");
+        """)
+
+    def test_a_signed_out_answer_still_shows_the_sign_in_form(self):
+        self.drive("""
+            await failWith(401);
+            visit("/room?from=app");
+            await until("the sign-in form", () => shows("f-login"));
+            check("no failure message", !shows("unreachable"));
+        """)
+
+    def test_an_invite_opens_over_the_failure_message(self):
+        self.drive("""
+            await failWith(503);
+            visit("/room?from=app");
+            await until("the message", () => shows("unreachable"));
+            openLink("invite=" + code);
+            await until("the form", () => shows("f-invite") && !shows("unreachable"));
+        """, code=self.invite_for("nova"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -373,6 +373,13 @@ body.bare #rail,body.bare header,body.bare .chattools{display:none}
     <div class="row" style="margin-top:14px"><button type="button" class="ghost" id="people-close">Close</button></div>
   </div>
 </div>
+<section id="unreachable" class="screen">
+  <div class="card" role="alert">
+    <h1>Can't reach the room</h1>
+    <p>The room doesn't answer right now. If you were signed in, you still are.</p>
+    <button type="button" id="try-again">Try again</button>
+  </div>
+</section>
 <!-- Sign in / register -->
 <section id="gate" class="screen">
   <div class="card">
@@ -811,8 +818,10 @@ function enterRoom(){
 // ---- start: who are we?
 async function start(){
   const r = await api("/api/state").catch(() => null);
-  if (!r || r.status === 401) { if (key) { key = ""; store.del("ar-key"); } cityOff(); show("gate"); return; }
-  state = await r.json(); me = state.me;
+  if (r && r.status === 401) { if (key) { key = ""; store.del("ar-key"); } cityOff(); show("gate"); return; }
+  const answer = r && r.ok ? await r.json().catch(() => null) : null;
+  if (!answer) { cityOff(); show(inviting ? "gate" : "unreachable"); return; }
+  state = answer; me = state.me;
   if (!me && !key && !store.get("ar-guest")) { cityOff(); show("gate"); return; }   // signed out: the sign-in page first
   render();
   if (me && !me.has_recovery && $("recbox").hidden) {    // owners from before recovery codes: give one now
@@ -822,6 +831,12 @@ async function start(){
   if (me && !me.agent.ready) return openSetup(true);     // first sign-in: must fill this in
   enterRoom();
 }
+
+$("try-again").onclick = async () => {
+  $("try-again").disabled = true;
+  await start();
+  $("try-again").disabled = false;
+};
 
 // ---- gate
 const pane = n => { for (const f of document.querySelectorAll("[data-pane]")) f.hidden = f.dataset.pane !== n; };

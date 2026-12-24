@@ -45,8 +45,16 @@ class DrivenHandler(hub.Handler):
         if path == "/test/drive":
             return self.send(200, self.server.driver.encode(), "text/html; charset=utf-8")
         if path == "/api/state" and self.server.failing:
-            return self.send(self.server.failing, {"error": "down"})
+            return self.fail(self.server.failing)
         return super().do_GET()
+
+    def fail(self, how):
+        if how == "cut":
+            self.close_connection = True
+        elif how == "page":
+            self.send(200, b"<p>not the room</p>", "text/html; charset=utf-8")
+        else:
+            self.send(how, {"error": "down"})
 
     def do_POST(self):
         if self.path == "/test/fail":
