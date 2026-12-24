@@ -3696,7 +3696,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, {"error": "not found"})
 
     def stream(self):
-        room, address = self.room, self.ip()
+        room, address = self.room, guessing_key(self.ip())
         if not room.open_stream(address):
             return self.send(429, {"error": "too many live connections: close a tab or two and reload"})
         try:

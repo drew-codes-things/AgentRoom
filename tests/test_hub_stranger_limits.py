@@ -33,6 +33,18 @@ class RequestsAtOnce(LiveHub):
             self.assertEqual(sorted(answers), [200, 200, 200, 429, 429])
             self.assertEqual(self.request("GET", "/healthz")[0], 200)
 
+    def test_streams_are_counted_for_a_whole_home_network(self):
+        answers = []
+        with mock.patch.object(hub, "STREAMS_PER_ADDRESS", 2):
+            for n in range(3):
+                conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+                conn.request("GET", "/api/stream", headers={"CF-Connecting-IP": f"2001:db8:1:2::{n + 1}"})
+                resp = conn.getresponse()
+                self.addCleanup(conn.close)
+                self.addCleanup(resp.close)
+                answers.append(resp.status)
+        self.assertEqual(answers, [200, 200, 429])
+
 
 class HalfCharacters(LiveHub):
     def test_a_reply_with_half_a_character_still_ends_its_job(self):
