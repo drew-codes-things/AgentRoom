@@ -1029,6 +1029,10 @@ function projCard(p, pos){
     x.onclick = async () => await ask(p.status === "active" ? "Stop this project? Its document is kept." : "Remove this project from the queue?") && change(`/api/projects/${p.id}/cancel`, {});
     row.append(x);
   }
+  if (canChange(p) && p.status === "cancelled" && p.mode === "tasks") {
+    const again = el("button", "ghost", "Start again"); again.type = "button";
+    again.onclick = () => change(`/api/projects/${p.id}/again`, {}); row.append(again);
+  }
   if (row.children.length) c.append(row);
   return c;
 }

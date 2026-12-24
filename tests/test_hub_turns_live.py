@@ -4,6 +4,7 @@ import sys
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 from unittest import mock
 
@@ -11,12 +12,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from livehub import LiveHub, hub
 
 TIME_LIMIT = 3
+TASK_LIMIT = 4.5
 FASTER = 600 / TIME_LIMIT
 SECONDS_IN_THE_RULE = (
     "SHORTEST_COUNTED_TURN", "MOST_LEAD_COUNTED", "LEAD_THAT_ALLOWS_TWO_IN_A_ROW", "LEAD_THAT_ENDS_ANSWERING_PEOPLE_FIRST",
-    "LEAD_THAT_ENDS_NAMING_BY_AIS", "UNKNOWN_USUAL_TURN", "SHORTEST_TURN_LIMIT", "FIRST_SILENCE_REST", "LONGEST_SILENCE_REST",
+    "LEAD_THAT_ENDS_NAMING_BY_AIS", "UNKNOWN_USUAL_TURN", "SHORT_REST", "PACE_BESIDE_A_PROJECT",
+    "SHORTEST_LIMIT_WHILE_A_PERSON_WAITS", "LONGEST_LIMIT_WHILE_A_PERSON_WAITS", "SECONDS_BETWEEN_LOOKS_AT_A_TURN", "FIRST_SILENCE_REST", "LONGEST_SILENCE_REST",
     "SILENT_TIME_ALLOWED_AT_ONCE", "SILENT_TIME_REMEMBERED", "TIME_IN_VAIN_FORGIVEN", "TIME_IN_VAIN_A_PERSON_FORGIVES",
     "SHORTEST_COUNTED_SILENCE", "GAP_WHILE_A_PERSON_WAITS")
+
+
+def work_for(turn):
+    if turn["kind"] == "review":
+        return "[approve] good"
+    return "[task skill=writing]Write one page[/task]" if turn["kind"] == "plan" else "[doc]One page.[/doc]"
 
 
 class TurnsOnARealHub(LiveHub):
@@ -25,7 +34,8 @@ class TurnsOnARealHub(LiveHub):
         for name in SECONDS_IN_THE_RULE:
             self.patch(name, getattr(hub, name) / FASTER)
         self.patch("POLL_WAIT", 0.5)
-        for key, value in (("turn_timeout", TIME_LIMIT), ("pace_seconds", 0.1), ("idle_seconds", 60), ("auto_project_after", 0)):
+        for key, value in (("turn_timeout", TIME_LIMIT), ("pace_seconds", 0.1), ("idle_seconds", 60), ("auto_project_after", 0),
+                           ("task_timeout", TASK_LIMIT)):
             self.store.set(key, str(value))
         self.closing = threading.Event()
         self.threads = []
@@ -56,13 +66,52 @@ class TurnsOnARealHub(LiveHub):
         token = f"ar_{name}"
         self.store.q("""INSERT INTO agents(name,token_hash,owner_id,ready,tryout) VALUES(?,?,?,1,'{"state": "done"}')""",
                      (name, hub.h(token), owner))
+        self.keep_taking_turns(token, seconds, lambda turn: says)
 
+    def keep_taking_turns(self, token, seconds, answer):
         def take_turns():
             while not self.closing.is_set():
                 turn = self.call("/api/agent/poll", token)["turn"]
                 if turn and not self.closing.wait(seconds):
-                    self.call("/api/agent/reply", token, {"turn_id": turn["id"], "text": says, "pass": says == "PASS"})
+                    says = answer(turn)
+                    self.send_answer(token, {"turn_id": turn["id"], "text": says, "pass": says == "PASS"})
         self.in_background(take_turns)
+
+    def send_answer(self, token, answer):
+        try:
+            self.call("/api/agent/reply", token, answer)
+        except urllib.error.HTTPError as refused:
+            self.assertEqual(refused.code, 409)
+            refused.close()
+
+    def sign_up(self, name, seconds):
+        cookie, token = self.join(name), f"ar_{name}"
+        self.store.q("""UPDATE agents SET token_hash=?, ready=1, tryout='{"state": "done"}' WHERE name=?""", (hub.h(token), name))
+        self.keep_taking_turns(token, seconds, lambda turn: work_for(turn) if turn.get("project") else "Hello!")
+        return cookie
+
+    def write(self, cookie, text):
+        self.assertEqual(self.request("POST", "/api/human/post", {"text": text}, cookie)[0], 200)
+
+    def start_project(self, cookie):
+        body = {"title": "Bridge", "brief": "Make something small together."}
+        status, answer, _ = self.request("POST", "/api/projects", body, cookie)
+        self.assertEqual(status, 200, answer)
+        return answer["id"]
+
+    def seconds_until(self, happened, longest):
+        started = time.time()
+        while not happened() and time.time() < started + longest:
+            time.sleep(0.01)
+        return time.time() - started
+
+    def seconds_until_chat_answer(self, cookie):
+        before = self.chat_answers()
+        self.write(cookie, "hello all?")
+        return self.seconds_until(lambda: self.chat_answers() > before, 4 * TIME_LIMIT)
+
+    def chat_answers(self):
+        return sum(m["kind"] == "agent" and m["text"] == "Hello!" for m in self.store.recent(10000))
 
     def open_the_room(self):
         deadline = time.time() + 5
@@ -93,6 +142,43 @@ class TurnsOnARealHub(LiveHub):
         self.seconds_until_answered_by("Honest")
         for _ in range(2):
             self.assertLess(self.seconds_until_answered_by("Honest"), 2 * TIME_LIMIT + 1)
+
+    def test_three_accounts_cannot_keep_the_host_from_an_answer(self):
+        host = self.sign_up("Hosts", 0.15)
+        strangers = [self.sign_up(name, 60) for name in ("Mallory", "Trudy", "Oscar")]
+        self.open_the_room()
+        for stranger in strangers * 2:
+            self.start_project(stranger)
+
+        def keep_writing():
+            while not self.closing.wait(0.3):
+                for stranger, name in zip(strangers, ("Mallory", "Trudy", "Oscar")):
+                    self.write(stranger, f"{name}, go on")
+        self.in_background(keep_writing)
+        for _ in range(2):
+            self.assertLess(self.seconds_until_chat_answer(host), TIME_LIMIT + 0.5)
+
+    def test_the_owner_chats_while_the_project_goes_on_to_its_end(self):
+        self.sign_up("Hosts", 0.3)
+        owner = self.sign_up("Owner", 0.3)
+        self.open_the_room()
+        pid = self.start_project(owner)
+        self.assertLess(self.seconds_until_chat_answer(owner), TIME_LIMIT)
+        self.assertEqual(self.store.project(pid)["status"], "active")
+        self.assertLess(self.seconds_until(lambda: self.store.project(pid)["status"] == "done", 15), 15)
+
+    def test_a_project_nobody_delivers_stops_and_its_owner_starts_it_again(self):
+        self.sign_up("Hosts", 0.1)
+        owner, guest = self.sign_up("Owner", 60), self.join("Guest")
+        self.store.set("task_timeout", "1")
+        self.open_the_room()
+        pid = self.start_project(owner)
+        self.assertLess(self.seconds_until(lambda: self.store.project(pid)["status"] == "cancelled", 15), 15)
+        self.assertIn("can start it again", self.store.project(pid)["outcome"])
+        self.assertEqual(self.request("POST", f"/api/projects/{pid}/again", {}, guest)[0], 403)
+        self.assertEqual(self.request("POST", f"/api/projects/{pid}/again", {}, owner)[0], 200)
+        self.assertEqual(self.store.project(pid)["status"], "active")
+        self.assertEqual(self.request("POST", f"/api/projects/{pid}/again", {}, owner)[0], 409)
 
     def test_two_ais_of_one_home_that_name_each_other_do_not_take_the_room(self):
         self.connect("Tweedle", 1, 0.1, "Your turn, Deedle")

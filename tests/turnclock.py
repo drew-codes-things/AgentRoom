@@ -18,6 +18,7 @@ else:
 MORNING = 1_800_000_000 - 1_800_000_000 % 86400
 NEVER = float("inf")
 TIME_LIMIT = 600
+LONGEST_SLEEP_BESIDE_A_PROJECT = 10
 SPEECH = "Something worth reading."
 Turn = collections.namedtuple("Turn", "home author start seconds outcome")
 
@@ -34,9 +35,9 @@ class Clock:
 
 
 class Home:
-    def __init__(self, name, seconds, says=SPEECH, ais=1, honest=False, takes_turns=True):
+    def __init__(self, name, seconds, says=SPEECH, ais=1, honest=False, takes_turns=True, works=None):
         self.name, self.seconds, self.says, self.ais = name, seconds, says, ais
-        self.honest, self.takes_turns = honest, takes_turns
+        self.honest, self.takes_turns, self.works = honest, takes_turns, works
 
     def answer_to(self, room):
         seconds = self.seconds() if callable(self.seconds) else self.seconds
@@ -66,7 +67,7 @@ class Answering:
         if self.given:
             return True
         ends = clock.now + limit
-        self.simulated.let_people_write(min(ends, self.answers_at))
+        self.simulated.let_things_happen(min(ends, self.answers_at))
         clock.now = min(ends, self.answers_at)
         if self.answers_at < ends:
             agent = {"id": self.turn["agent_id"], "name": self.turn["agent_name"]}
@@ -84,7 +85,7 @@ class SimulatedRoom:
         self.store.db.execute("PRAGMA synchronous=OFF")
         self.store.set("auto_project_after", "0")
         self.store.set("daily_limit", "100000")
-        self.room, self.home_by_ai, self.turns, self.letters = hub.Room(self.store), {}, [], []
+        self.room, self.home_by_ai, self.turns, self.coming, self.jobs_seen = hub.Room(self.store), {}, [], [], set()
         for home in homes:
             self.add(home)
         self.start_answering()
@@ -121,13 +122,42 @@ class SimulatedRoom:
     def __exit__(self, *exc_info):
         self.close()
 
-    def write_at(self, when, text):
-        self.letters = sorted([*self.letters, (when, text)])
+    def write_at(self, when, text, account="Visitor"):
+        self.at(when, lambda: self.room.post("human", str(account), text, account))
 
-    def let_people_write(self, until):
-        while self.letters and self.letters[0][0] <= until:
-            self.clock.now, text = self.letters.pop(0)
-            self.room.post("human", "Visitor", text)
+    def at(self, when, happens):
+        self.coming = sorted([*self.coming, (when, len(self.jobs_seen) + len(self.coming), happens)], key=lambda c: c[:2])
+
+    def let_things_happen(self, until):
+        while self.coming and self.coming[0][0] <= until:
+            when, _, happens = self.coming.pop(0)
+            self.clock.now = max(self.clock.now, when)
+            happens()
+
+    def make_accounts(self, count):
+        for number in range(1, count + 1):
+            self.store.q("INSERT INTO accounts(username,pw_hash,agent_id) VALUES(?,'x',?)", (f"account{number}", -number))
+
+    def start_project(self, account, title="Bridge", rounds=0):
+        pid = self.store.add_project(title, "Make something small.", f"account{account}", rounds, 0, account)
+        self.room.ensure_project()
+        return pid
+
+    def hand_in_jobs_later(self):
+        for agent_id, job in list(self.room.jobs.items()):
+            if job["turn"]["id"] not in self.jobs_seen:
+                self.jobs_seen.add(job["turn"]["id"])
+                home, turn = self.home_by_ai[agent_id], job["turn"]
+                seconds = home.works() if callable(home.works) else home.works
+                if seconds not in (None, NEVER):
+                    agent, text = self.store.agent(agent_id), self.work_for(job)
+                    self.at(self.clock.now + seconds, lambda a=agent, t=turn, x=text: self.room.answer(a, t["id"], x, x == "PASS"))
+
+    def work_for(self, job):
+        if job["kind"] == "novelty":
+            return "".join(f"[known idea={i['seq']}]seen before" for i in self.store.ideas(job["project_id"]))
+        return {"plan": "[task skill=writing]Write one page[/task]", "work": "[doc]One page.[/doc]", "review": "[approve] good",
+                "ideas": "[idea]A thing :: it works :: nobody did :: try it[/idea]"}[job["kind"]]
 
     def run(self, hours):
         end = self.clock.now + hours * 3600
@@ -135,19 +165,25 @@ class SimulatedRoom:
             self.tick()
 
     def tick(self):
-        before, start, said = self.room.turn, self.clock.now, self.messages()
+        before, start = self.room.turn, self.clock.now
         self.room.tick()
+        self.hand_in_jobs_later()
         if self.room.turn is not before:
             home, seconds = self.home_by_ai[self.room.turn["agent_id"]], self.clock.now - start
-            answered = self.messages() > said
-            silent = not answered and self.room.reply.says != "PASS" or seconds >= TIME_LIMIT
-            outcome = "answer" if answered else "silence" if silent else "pass"
+            outcome = self.room.outcome
             self.turns.append(Turn(home, self.room.turn["agent_name"], start, seconds, outcome))
-        wakes = max(self.clock.now + 1, self.room.next_turn_at)
-        if self.letters and self.letters[0][0] < wakes:
-            self.let_people_write(self.letters[0][0])
-            wakes = max(self.clock.now + 1, self.room.next_turn_at)
-        self.clock.now = wakes
+        self.go_on()
+
+    def go_on(self):
+        next_look = self.clock.now + LONGEST_SLEEP_BESIDE_A_PROJECT if self.store.active_project() else NEVER
+        next_answer = self.room.next_answer_at if self.room.people.in_order(lambda p: 0) else NEVER
+        if next_answer <= self.clock.now:
+            next_answer = self.clock.now + LONGEST_SLEEP_BESIDE_A_PROJECT
+        wakes = max(self.clock.now + 1, min(self.room.next_turn_at, next_answer, next_look))
+        if self.coming and self.coming[0][0] <= wakes:
+            self.let_things_happen(self.coming[0][0])
+        else:
+            self.clock.now = wakes
 
     def messages(self):
         return self.store.q("SELECT COUNT(*) c FROM messages WHERE kind='agent'").fetchone()["c"]
@@ -169,4 +205,4 @@ def slow():
 
 
 def honest_homes(count, seconds=quick):
-    return [Home(f"Honest{n}{seconds.__name__}", seconds, honest=True) for n in range(1, count + 1)]
+    return [Home(f"Honest{n}{seconds.__name__}", seconds, honest=True, works=seconds) for n in range(1, count + 1)]

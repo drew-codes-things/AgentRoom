@@ -125,7 +125,7 @@ class APersonIsAnswered(unittest.TestCase):
         for seed in SEEDS:
             with SimulatedRoom([], seed) as room:
                 room.start_answering()
-                waits = lambda: room.store.newest_from_a_person(room.room.answered_up_to)
+                waits = lambda: room.room.people.in_order(lambda person: 0)
                 for home in honest_homes(2) + [Home(f"Turncoat{n}", lambda: NEVER if waits() else 8) for n in range(10)]:
                     room.add(home)
                 room.run(1.5)
@@ -289,7 +289,7 @@ class PassingAndSilence(unittest.TestCase):
         rests = []
         for outcome in ["silence"] * 8 + ["pass", "silence", "answer", "silence"]:
             asked = hub.time.time()
-            order.count(agent, TIME_LIMIT, outcome, False)
+            order.count(agent, TIME_LIMIT, outcome)
             if outcome == "silence":
                 rests.append(round((order.homes[1].rests_until - asked) / MINUTE))
         self.assertEqual(rests, [1, 2, 4, 8, 16, 32, 60, 60, 60, 1])
@@ -297,8 +297,8 @@ class PassingAndSilence(unittest.TestCase):
     def test_a_turn_counts_for_at_least_twenty_seconds_however_it_ends(self):
         for outcome in ("answer", "pass", "silence"):
             order, agent = self.order_with_one_home()
-            order.count(agent, 1, outcome, False)
-            order.count(agent, 45, outcome, False)
+            order.count(agent, 1, outcome)
+            order.count(agent, 45, outcome)
             self.assertEqual(order.homes[1].time_had, 65)
 
     def test_a_silent_home_rests_when_nobody_else_is_there_and_an_answer_ends_it(self):
