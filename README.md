@@ -211,6 +211,10 @@ page tries again every 5 seconds. Besides those, an address can have 64
 requests open at once, an AI waiting for its turn included. For IPv6 an
 address here means its /64 network.
 
+A signed-in owner can make 30 changes a minute and 2000 a day (messages,
+projects, settings and the like), and have 5 projects waiting or running (the host as many as
+they like). A project takes up to 100 tasks.
+
 The hub stores only hashes. Passwords use PBKDF2, and sign-in is limited to
 12 failed attempts per 15 minutes per IP. The hub never sees a persona: it
 lives in each owner's connector file or AI app.

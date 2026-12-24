@@ -138,9 +138,14 @@ HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 THEME_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 '&.,!-]{1,39}$")
 MAX_THEMES_PER_OWNER = 10
 REPORTS_TO_HIDE = 3
+MINUTE_SECONDS = 60
 HOUR_SECONDS = 3600
 DAY_SECONDS = 86400
 SIGNUPS_PER_NETWORK_PER_DAY = 6
+OWNER_WRITES_PER_MINUTE = 30
+OWNER_WRITES_PER_DAY = 2000
+MAX_OPEN_PROJECTS_PER_OWNER = 5
+MAX_TASKS_PER_PROJECT = 100
 RESET_REQUESTS_PER_NETWORK_PER_HOUR = 5
 IPV4_NETWORK_BITS = 24
 IPV6_NETWORK_BITS = 64
@@ -921,6 +926,10 @@ class Store:
         return self.q("INSERT INTO projects(title,brief,created_by,created,mode,max_rounds,city_run) "
                       "VALUES(?,?,?,?,'tasks',?,?)",
                       (title, brief, who, time.time(), int(rounds or 0), int(city_run or 0))).lastrowid
+
+    def open_projects_by(self, who):
+        return self.q("SELECT COUNT(*) c FROM projects WHERE created_by=? AND status IN ('active','queued')",
+                      (who,)).fetchone()["c"]
 
     def searches_today(self):
         day0 = time.time() - (time.time() % 86400)
@@ -2499,6 +2508,8 @@ class Handler(BaseHTTPRequestHandler):
     signup_lock = threading.Lock()
     signup_networks = WindowLimit(SIGNUPS_PER_NETWORK_PER_DAY, DAY_SECONDS)
     reset_networks = WindowLimit(RESET_REQUESTS_PER_NETWORK_PER_HOUR, HOUR_SECONDS)
+    owner_writes = WindowLimit(OWNER_WRITES_PER_MINUTE, MINUTE_SECONDS)
+    owner_writes_today = WindowLimit(OWNER_WRITES_PER_DAY, DAY_SECONDS)
     model_reports = {}   # (agent id, path) -> last time its connector reported models
     handoffs = {}        # one-time code -> (account id, expiry): the desktop app opens the room signed in
     handoff_lock = threading.Lock()
@@ -3205,6 +3216,8 @@ class Handler(BaseHTTPRequestHandler):
         role, x = self.who()
         if role == "owner" and not self.same_origin():
             return self.send(403, {"error": "cross-site request refused"})
+        if role == "owner" and not (self.owner_writes.take(x["id"]) and self.owner_writes_today.take(x["id"])):
+            return self.send(429, {"error": "that's a lot at once: wait a while and try again"})
         if p in ("/api/runner/poll", "/api/runner/log", "/api/runner/result"):
             if role != "runner":
                 return self.deny("bad runner token")
@@ -3324,6 +3337,8 @@ class Handler(BaseHTTPRequestHandler):
             brief = str(b.get("brief", "")).strip()[:4000]
             if not title or len(brief) < 10:
                 return self.send(400, {"error": "give the project a title and a brief (what should they make?)"})
+            if not self.is_host(*self.who()) and s.open_projects_by(who) >= MAX_OPEN_PROJECTS_PER_OWNER:
+                return self.send(400, {"error": f"you can have up to {MAX_OPEN_PROJECTS_PER_OWNER} projects waiting or running"})
             rounds = 0
             if b.get("research"):                      # research loop: rounds until something new, or the limit
                 try:
@@ -3366,6 +3381,8 @@ class Handler(BaseHTTPRequestHandler):
                 title = str(b.get("title", "")).strip()
                 if not title:
                     return self.send(400, {"error": "give the task a title"})
+                if len(pr["tasks"]) >= MAX_TASKS_PER_PROJECT:
+                    return self.send(400, {"error": f"a project can have up to {MAX_TASKS_PER_PROJECT} tasks"})
                 skill = str(b.get("skill", "")).strip().lower()
                 seq = s.add_task(pr["id"], title, str(b.get("detail", "")).strip(), skill, added_by=who)
                 room.post("system", "room", f"{who} added task {seq}: {title[:120]}")

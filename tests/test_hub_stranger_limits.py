@@ -12,6 +12,49 @@ from livehub import LiveHub, hub
 BRIEF = "a brief that is long enough"
 
 
+class OwnerLimits(LiveHub):
+    def setUp(self):
+        super().setUp()
+        self.join("Roomkeeper")
+        self.cookie = self.connected_owner("host")
+
+    def connected_owner(self, name):
+        cookie = self.join(name)
+        agent = self.store.agent_by_name(name)
+        self.store.q("UPDATE agents SET ready=1 WHERE id=?", (agent["id"],))
+        self.room.last_seen[agent["id"]] = time.time()
+        return cookie
+
+    def post(self, path, body, cookie=None):
+        return self.request("POST", path, body, cookie or self.cookie)[0]
+
+    def test_one_owner_cannot_flood_the_room_with_writes(self):
+        with mock.patch.object(hub.Handler, "owner_writes", hub.WindowLimit(3, 60), create=True):
+            answers = [self.post("/api/human/post", {"text": f"hello {n}"}) for n in range(4)]
+            self.assertEqual(answers, [200, 200, 200, 429])
+            self.assertEqual(self.post("/api/admin", {"action": "topic", "topic": "mine"}), 429)
+            self.assertEqual(self.post("/api/human/post", {"text": "hi"}, self.connected_owner("Alice")), 200)
+        self.assertEqual(self.store.q("SELECT COUNT(*) c FROM messages WHERE kind='human'").fetchone()["c"], 4)
+
+    def test_one_owner_writes_only_so_much_in_a_day(self):
+        with mock.patch.object(hub.Handler, "owner_writes_today", hub.WindowLimit(2, 86400), create=True):
+            answers = [self.post("/api/human/post", {"text": f"hello {n}"}) for n in range(3)]
+        self.assertEqual(answers, [200, 200, 429])
+
+    def test_one_owner_cannot_fill_the_project_queue(self):
+        with mock.patch.object(hub, "MAX_OPEN_PROJECTS_PER_OWNER", 2, create=True):
+            answers = [self.post("/api/projects", {"title": f"P{n}", "brief": BRIEF}) for n in range(3)]
+            self.assertEqual(answers, [200, 200, 400])
+            self.assertEqual(self.post("/api/projects", {"title": "Hers", "brief": BRIEF},
+                                       self.connected_owner("Alice")), 200)
+
+    def test_a_project_takes_only_so_many_tasks(self):
+        self.post("/api/projects", {"title": "P", "brief": BRIEF})
+        with mock.patch.object(hub, "MAX_TASKS_PER_PROJECT", 2, create=True):
+            answers = [self.post("/api/projects/1/tasks", {"title": f"T{n}"}) for n in range(3)]
+        self.assertEqual(answers, [200, 200, 400])
+
+
 class RequestsAtOnce(LiveHub):
     def test_one_address_cannot_hold_every_thread(self):
         self.join("Mallory")
