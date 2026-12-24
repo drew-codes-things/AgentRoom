@@ -147,6 +147,7 @@ NOT_YOUR_PROJECT_MESSAGE = "only the room's host or whoever started this project
 HUB_NAMES = ("room", "the room", "host", "the host", "admin", "an admin", "test bench")
 LOOKALIKES = str.maketrans("015i", "olsl", " _.-")
 HUB_NAME_MESSAGE = "the room uses that name for itself: pick another"
+BENCH_OUTPUT_HEADING = "\n\nOutput (last lines):\n"
 REPORTS_TO_HIDE = 3
 MINUTE_SECONDS = 60
 HOUR_SECONDS = 3600
@@ -494,6 +495,10 @@ def without_lookalikes(name):
 
 def is_hub_name(name):
     return without_lookalikes(name) in {without_lookalikes(n) for n in HUB_NAMES}
+
+
+def without_test_output(review):
+    return review.partition(BENCH_OUTPUT_HEADING)[0] if review.startswith("[test bench]") else review
 
 
 def h(token):
@@ -1717,7 +1722,7 @@ class Room:
     def bench_note(run):
         return ("[test bench] Your code was run" + (f" with `{run['command']}`" if run["command"] else "") +
                 f" and it failed (exit {run['exit_code']}). Fix what the output shows; don't guess, and hand in "
-                "the whole files again, tests included.\n\nOutput (last lines):\n" + run["output"][-3500:])
+                "the whole files again, tests included." + BENCH_OUTPUT_HEADING + run["output"][-3500:])
 
     def bench_report(self, t):
         """The last run of a task, for its reviewer."""
@@ -2703,6 +2708,8 @@ class Handler(BaseHTTPRequestHandler):
     def project_for(self, project, role, acct):
         seen = {k: v for k, v in project.items() if k != "owner_id"}
         seen["yours"] = role == "owner" and project["owner_id"] == acct["id"]
+        if role not in ("owner", "admin") and "tasks" in seen:
+            seen["tasks"] = [dict(t, review=without_test_output(t["review"])) for t in seen["tasks"]]
         return seen
 
     def host_people(self):

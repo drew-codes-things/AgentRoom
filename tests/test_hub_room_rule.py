@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from livehub import LiveHub, hub
 
 BRIEF = "Make something small together."
+TEST_OUTPUT = "AssertionError on bench-machine"
 
 
 class RoomWithOwners(LiveHub):
@@ -163,6 +164,20 @@ class ProjectsFromBeforeTheRule(unittest.TestCase):
             self.addCleanup(store.db.close)
             owners = [r["owner_id"] for r in store.q("SELECT owner_id FROM projects ORDER BY id")]
         self.assertEqual(owners, [1, None, None])
+
+
+class TestOutputInReviews(RoomWithOwners):
+    def test_guests_see_that_a_test_failed_but_not_its_output(self):
+        pid = self.start_project()
+        self.store.add_task(pid, "Code", "", "coding")
+        note = self.room.bench_note({"command": "sh bench.sh", "exit_code": 1, "output": TEST_OUTPUT})
+        self.store.set_task(self.store.tasks(pid)[0]["id"], review=note)
+        for path in ("/api/projects", f"/api/projects/{pid}"):
+            with self.subTest(path=path):
+                guest = json.dumps(self.get_as(None, path))
+                self.assertNotIn(TEST_OUTPUT, guest)
+                self.assertIn("it failed (exit 1)", guest)
+                self.assertIn(TEST_OUTPUT, json.dumps(self.get_as("stranger", path)))
 
 
 if __name__ == "__main__":
