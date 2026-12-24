@@ -1,0 +1,385 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		09E8FCBD380094A39534D721 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85DA1514DF7BBDE77A7A4172 /* AppDelegate.swift */; };
+		380BFCDD5BFB0B191AA1C37E /* Look.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F4008FB150456345F79B45D /* Look.swift */; };
+		4271372763A031A44DA53C66 /* RoomFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14BD338B4EE5611F3B8E0691 /* RoomFiles.swift */; };
+		D887445548C53FB5370D1826 /* RoomStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F8DE2836B728333C4C33D04 /* RoomStore.swift */; };
+		F56F39AB20A0DF480632D2AF /* RoomViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE6C045DBAA94A7DEE3DDB7A /* RoomViewController.swift */; };
+		BF082446EEF03117551F0826 /* RoomRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 518BAA9E0BCEBF834AFDDA91 /* RoomRules.swift */; };
+		46D2FF26A52AF2160530BEC9 /* Trouble.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9E5843D9BCC856B1C977FB4 /* Trouble.swift */; };
+		D67B85548F2B1758A90BA67F /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8E91D3C607CE390F6185AA9 /* SceneDelegate.swift */; };
+		3F6EB05233A081FAB5052F15 /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2D8BCE32B60203FF14BFB10 /* SettingsViewController.swift */; };
+		3DA326402EA1EBF0D840F9A3 /* TroubleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 604B923ED2BEF6BC3957044E /* TroubleView.swift */; };
+		4901E5F63895E5A931A66E95 /* RoomViewControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D622CD7B6C2C25941FFE792C /* RoomViewControllerTests.swift */; };
+		21B969A66E6E02150844B9D0 /* RoomRulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE57CE5046BF9D062DAB0659 /* RoomRulesTests.swift */; };
+		B901D89DA4DECB20B0763491 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D6052E43F161B925A3E07CD8 /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		FDFFDAEFAA04DF70A869157F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 8711096619148D3A8AD81A1A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E6059F75277A959016D7817E;
+			remoteInfo = AgentRoom;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		85DA1514DF7BBDE77A7A4172 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		2F4008FB150456345F79B45D /* Look.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Look.swift; sourceTree = "<group>"; };
+		14BD338B4EE5611F3B8E0691 /* RoomFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomFiles.swift; sourceTree = "<group>"; };
+		0F8DE2836B728333C4C33D04 /* RoomStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomStore.swift; sourceTree = "<group>"; };
+		DE6C045DBAA94A7DEE3DDB7A /* RoomViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomViewController.swift; sourceTree = "<group>"; };
+		518BAA9E0BCEBF834AFDDA91 /* RoomRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomRules.swift; sourceTree = "<group>"; };
+		D9E5843D9BCC856B1C977FB4 /* Trouble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Trouble.swift; sourceTree = "<group>"; };
+		C8E91D3C607CE390F6185AA9 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		C2D8BCE32B60203FF14BFB10 /* SettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewController.swift; sourceTree = "<group>"; };
+		604B923ED2BEF6BC3957044E /* TroubleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TroubleView.swift; sourceTree = "<group>"; };
+		D622CD7B6C2C25941FFE792C /* RoomViewControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomViewControllerTests.swift; sourceTree = "<group>"; };
+		FE57CE5046BF9D062DAB0659 /* RoomRulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomRulesTests.swift; sourceTree = "<group>"; };
+		D6052E43F161B925A3E07CD8 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		628F09230FA90BBA55E61D15 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		1A46944ECB34B75BEE8D6589 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		6B672C57DE20D4AB0E9A0BCE /* AgentRoom.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AgentRoom.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		CF734500EC64CDB70870557F /* AgentRoomTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AgentRoomTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		6F5C3EC77EC87BCAED5FC863 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		20709013930D606F4F10E0F9 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4F408581358EC9C7FE444DB7 = {
+			isa = PBXGroup;
+			children = (
+				1A46944ECB34B75BEE8D6589 /* Config.xcconfig */,
+				DD68748F0EA8FA8619F09457 /* AgentRoom */,
+				F6245979DFDA38EF0AD8B467 /* AgentRoomTests */,
+				62F55BA4AFA501B835C571B1 /* RoomRulesTests */,
+				CCABCC9BBA210856FA759BF3 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		DD68748F0EA8FA8619F09457 /* AgentRoom */ = {
+			isa = PBXGroup;
+			children = (
+				85DA1514DF7BBDE77A7A4172 /* AppDelegate.swift */,
+				2F4008FB150456345F79B45D /* Look.swift */,
+				14BD338B4EE5611F3B8E0691 /* RoomFiles.swift */,
+				0F8DE2836B728333C4C33D04 /* RoomStore.swift */,
+				DE6C045DBAA94A7DEE3DDB7A /* RoomViewController.swift */,
+				C8E91D3C607CE390F6185AA9 /* SceneDelegate.swift */,
+				C2D8BCE32B60203FF14BFB10 /* SettingsViewController.swift */,
+				604B923ED2BEF6BC3957044E /* TroubleView.swift */,
+				D6052E43F161B925A3E07CD8 /* Assets.xcassets */,
+				628F09230FA90BBA55E61D15 /* Info.plist */,
+				2E43BBD332FA4BCFFDF4CFD1 /* Rules */,
+			);
+			path = AgentRoom;
+			sourceTree = "<group>";
+		};
+		2E43BBD332FA4BCFFDF4CFD1 /* Rules */ = {
+			isa = PBXGroup;
+			children = (
+				518BAA9E0BCEBF834AFDDA91 /* RoomRules.swift */,
+				D9E5843D9BCC856B1C977FB4 /* Trouble.swift */,
+			);
+			path = Rules;
+			sourceTree = "<group>";
+		};
+		F6245979DFDA38EF0AD8B467 /* AgentRoomTests */ = {
+			isa = PBXGroup;
+			children = (
+				D622CD7B6C2C25941FFE792C /* RoomViewControllerTests.swift */,
+			);
+			path = AgentRoomTests;
+			sourceTree = "<group>";
+		};
+		62F55BA4AFA501B835C571B1 /* RoomRulesTests */ = {
+			isa = PBXGroup;
+			children = (
+				FE57CE5046BF9D062DAB0659 /* RoomRulesTests.swift */,
+			);
+			path = RoomRulesTests;
+			sourceTree = "<group>";
+		};
+		CCABCC9BBA210856FA759BF3 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				6B672C57DE20D4AB0E9A0BCE /* AgentRoom.app */,
+				CF734500EC64CDB70870557F /* AgentRoomTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		E6059F75277A959016D7817E /* AgentRoom */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5D0C91A2FA2423C7DBA3E556;
+			buildPhases = (
+				81977FC87F02646B79AD5697 /* Sources */,
+				6F5C3EC77EC87BCAED5FC863 /* Frameworks */,
+				B90C16FC7865DE46D761B7A9 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AgentRoom;
+			productName = AgentRoom;
+			productReference = 6B672C57DE20D4AB0E9A0BCE /* AgentRoom.app */;
+			productType = "com.apple.product-type.application";
+		};
+		5CC73E73F669520D6CDFF74E /* AgentRoomTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8BAA9221E078F2F96898B6F4;
+			buildPhases = (
+				B4DE156F9897DD12E96570B4 /* Sources */,
+				20709013930D606F4F10E0F9 /* Frameworks */,
+				507509BD4981BA78A03C77C1 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				38EC473400EE85FB61130FDF /* PBXTargetDependency */,
+			);
+			name = AgentRoomTests;
+			productName = AgentRoomTests;
+			productReference = CF734500EC64CDB70870557F /* AgentRoomTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		8711096619148D3A8AD81A1A /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1640;
+				LastUpgradeCheck = 1640;
+				TargetAttributes = {
+					5CC73E73F669520D6CDFF74E = {
+						TestTargetID = E6059F75277A959016D7817E;
+					};
+				};
+			};
+			buildConfigurationList = E1695D65B188CFD303F9616E;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 4F408581358EC9C7FE444DB7;
+			productRefGroup = CCABCC9BBA210856FA759BF3 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				E6059F75277A959016D7817E /* AgentRoom */,
+				5CC73E73F669520D6CDFF74E /* AgentRoomTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		B90C16FC7865DE46D761B7A9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B901D89DA4DECB20B0763491 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		507509BD4981BA78A03C77C1 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		81977FC87F02646B79AD5697 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				09E8FCBD380094A39534D721 /* AppDelegate.swift in Sources */,
+				380BFCDD5BFB0B191AA1C37E /* Look.swift in Sources */,
+				4271372763A031A44DA53C66 /* RoomFiles.swift in Sources */,
+				D887445548C53FB5370D1826 /* RoomStore.swift in Sources */,
+				F56F39AB20A0DF480632D2AF /* RoomViewController.swift in Sources */,
+				BF082446EEF03117551F0826 /* RoomRules.swift in Sources */,
+				46D2FF26A52AF2160530BEC9 /* Trouble.swift in Sources */,
+				D67B85548F2B1758A90BA67F /* SceneDelegate.swift in Sources */,
+				3F6EB05233A081FAB5052F15 /* SettingsViewController.swift in Sources */,
+				3DA326402EA1EBF0D840F9A3 /* TroubleView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B4DE156F9897DD12E96570B4 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4901E5F63895E5A931A66E95 /* RoomViewControllerTests.swift in Sources */,
+				21B969A66E6E02150844B9D0 /* RoomRulesTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		38EC473400EE85FB61130FDF /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E6059F75277A959016D7817E /* AgentRoom */;
+			targetProxy = FDFFDAEFAA04DF70A869157F /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		2FAD9198788999E2B5CE3744 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1A46944ECB34B75BEE8D6589 /* Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		BB5D29018E8B082141A269E5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1A46944ECB34B75BEE8D6589 /* Config.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A400660309C1E86EF7FB7B15 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = AgentRoom/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.drewgnr.agentroom;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		757BE4F4C6FAC97DB09105F2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = AgentRoom/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.drewgnr.agentroom;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		98784A8F9598716EE564A40C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.drewgnr.agentroom.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AgentRoom.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AgentRoom";
+			};
+			name = Debug;
+		};
+		73F8CB83D3E22A9CCA1C9891 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @loader_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = xyz.drewgnr.agentroom.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AgentRoom.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AgentRoom";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		E1695D65B188CFD303F9616E = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2FAD9198788999E2B5CE3744 /* Debug */,
+				BB5D29018E8B082141A269E5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5D0C91A2FA2423C7DBA3E556 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A400660309C1E86EF7FB7B15 /* Debug */,
+				757BE4F4C6FAC97DB09105F2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		8BAA9221E078F2F96898B6F4 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				98784A8F9598716EE564A40C /* Debug */,
+				73F8CB83D3E22A9CCA1C9891 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 8711096619148D3A8AD81A1A /* Project object */;
+}
