@@ -179,6 +179,8 @@ class SimulatedRoom:
         next_answer = self.room.next_answer_at if self.room.people.in_order(lambda p: 0) else NEVER
         if next_answer <= self.clock.now:
             next_answer = self.clock.now + LONGEST_SLEEP_BESIDE_A_PROJECT
+        elif next_answer < NEVER and self.store.active_project():
+            next_look = self.clock.now + 1
         wakes = max(self.clock.now + 1, min(self.room.next_turn_at, next_answer, next_look))
         if self.coming and self.coming[0][0] <= wakes:
             self.let_things_happen(self.coming[0][0])

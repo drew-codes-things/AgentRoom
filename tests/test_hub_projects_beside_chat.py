@@ -132,16 +132,72 @@ class NoNewWorkWhileTheHostWaits(SimulatedAccounts):
                 self.assertIn((False, True), handed_out)
 
     def test_nobody_stops_projects_by_writing_all_the_time(self):
-        for who_writes in ((HOST,), (3, 4, 5)):
-            with self.subTest(who_writes=who_writes):
+        for accounts in (1, 2, 3, 100):
+            with self.subTest(accounts=accounts):
                 room = self.open_room([self.honest("Hosts"), self.honest("Owners")])
-                room.store.set("hosts", "account1")
                 room.run(0.3)
-                pid = room.start_project(OWNER)
-                for late in range(0, 3 * HOUR, 5):
-                    for account in who_writes:
-                        room.write_at(room.clock.now + late, "and now?", account)
-                self.tick_until(room, lambda: self.status(room, pid) == "done", hours=2)
+                pid = room.start_project(HOST)
+                for late in range(0, HOUR, 5):
+                    room.write_at(room.clock.now + late, "and now?", 3 + late // 5 % accounts)
+                self.tick_until(room, lambda: self.status(room, pid) == "done", hours=0.5)
+
+    def test_accounts_that_write_in_turn_after_every_answer_do_not_stop_a_project(self):
+        for accounts in (1, 2, 3, 100):
+            with self.subTest(accounts=accounts):
+                room = self.open_room([self.honest("Hosts"), self.honest("Owners")])
+                room.run(0.3)
+                pid = room.start_project(HOST)
+                self.write_in_turn_after_every_answer(room, range(3, 3 + accounts))
+                self.tick_until(room, lambda: self.status(room, pid) == "done", hours=0.5)
+
+    def test_after_a_step_the_count_starts_again(self):
+        room = self.open_room([self.honest("Hosts"), self.honest("Owners")])
+        room.start_project(HOST)
+        room.room.post("human", "account2", "hello?", OWNER)
+        room.room.turns_since_a_step = 3
+        room.room.tick()
+        self.assertEqual((len(room.room.jobs), room.room.turns_since_a_step), (1, 0))
+
+    def test_a_turn_by_time_counts_as_well(self):
+        room = self.open_room([self.honest("Hosts"), self.honest("Owners")])
+        room.start_project(HOST)
+        room.room.turns_since_a_step = 0
+        room.room.next_turn_at = 0
+        room.room.jobs.clear()
+        self.assertTrue(room.room.chat_turn(None, True))
+        self.assertEqual(room.room.turns_since_a_step, 1)
+
+    def write_in_turn_after_every_answer(self, room, accounts):
+        writers, answer = itertools.cycle(accounts), room.room.answer
+
+        def write():
+            if not room.room.people.in_order(lambda person: 0):
+                account = next(writers)
+                room.room.post("human", f"account{account}", "and now?", account)
+
+        def answered(agent, turn_id, *what):
+            is_chat = room.room.turn and room.room.turn["id"] == turn_id
+            taken = answer(agent, turn_id, *what)
+            if is_chat:
+                room.at(room.clock.now + 0.5, write)
+            return taken
+        room.room.answer = answered
+        write()
+
+    def test_at_most_three_turns_for_others_go_before_a_step_and_the_hosts_do_not_count(self):
+        room = self.open_room([self.honest("Hosts"), self.honest("Owners")])
+        agents = room.store.agents()
+        room.start_project(HOST)
+        room.room.jobs.clear()
+        room.room.post("human", "account2", "hello?", OWNER)
+        for turns in range(4):
+            room.room.turns_since_a_step = turns
+            self.assertEqual(room.room.homes_kept_for_people(agents), {HOST, OWNER} if turns < 3 else set())
+        room.room.post("human", "account1", "hello?", HOST)
+        self.assertEqual(room.room.homes_kept_for_people(agents), {HOST, OWNER})
+        while self.is_waiting(room, HOST):
+            room.tick()
+        self.assertEqual(room.room.turns_since_a_step, 3)
 
     def test_messages_every_ai_passes_on_do_not_stop_a_project(self):
         room = self.open_room([Home("Hosts", 5, "PASS", works=quick), Home("Owners", 5, "PASS", works=quick)])
@@ -168,8 +224,8 @@ class NoNewWorkWhileTheHostWaits(SimulatedAccounts):
 
     def test_messages_nobody_may_answer_today_do_not_stop_the_hosts_project(self):
         room = self.open_room([self.honest("Hosts"), self.honest("Owners")])
-        room.store.set("daily_limit", "50")
-        for _ in range(45):
+        room.store.set("daily_limit", "100")
+        for _ in range(90):
             room.store.add_message("agent", "Hosts", "Hello!")
         room.room.post("human", "account2", "anybody?", OWNER)
         pid = room.start_project(HOST)
@@ -301,6 +357,31 @@ class ProjectsNobodyDelivers(SimulatedAccounts):
             room.room.count_step(pid, agent, False)
         self.tick_until(room, lambda: self.status(room, pid) != "active", hours=1)
         self.assertEqual(self.status(room, pid), "done")
+
+    def test_a_project_waits_for_an_ai_that_is_only_offline_but_not_for_ever(self):
+        for comes_back in (True, False):
+            with self.subTest(comes_back=comes_back):
+                room = self.open_room([self.honest("Hosts"), Home("Bad", quick, works=5), Home("Worse", quick, works=5)])
+                hosts, *strangers = [a["id"] for a in room.store.agents()]
+                room.go_offline(hosts)
+                work_for = room.work_for
+                room.work_for = lambda job: work_for(job) if job["turn"]["agent_name"] == "Hosts" else "PASS"
+                pid = room.start_project(HOST)
+                started = room.clock.now
+                room.run(0.2)
+                self.assertEqual(self.status(room, pid), "active")
+                if comes_back:
+                    room.come_online(hosts)
+                self.tick_until(room, lambda: self.status(room, pid) != "active", hours=1)
+                self.assertEqual(self.status(room, pid), "done" if comes_back else "cancelled")
+                self.assertLess(room.clock.now - started, 0.3 * HOUR)
+
+    def test_all_ais_of_one_account_fail_together(self):
+        room = self.open_room([self.honest("Hosts"), Home("Bad", quick, ais=4)])
+        pid = room.start_project(HOST)
+        hosts, first, *others = room.store.agents()
+        room.room.count_step(pid, first, False)
+        self.assertEqual([room.room.failures(pid, a) for a in (hosts, first, *others)], [0, 1, 1, 1, 1])
 
     def test_a_project_is_started_again_only_once(self):
         room, pid = self.stopped_project()
@@ -450,12 +531,25 @@ class TheDaysMessages(SimulatedAccounts):
             self.assertLess(self.seconds_until_answered(room, HOST), TIME_LIMIT)
         self.assertEqual(room.messages(), 48)
 
+    def test_no_project_uses_the_part_kept_for_answers_to_the_host(self):
+        room = self.open_room([self.honest("Hosts"), Home("Bad", quick, works=5)])
+        room.store.set("daily_limit", "100")
+        for _ in range(90):
+            room.store.add_message("agent", "Hosts", "Hello!")
+        room.work_for = lambda job: ({"plan": "[task skill=writing]a[/task]" * 8, "work": "[doc]a[/doc]"}
+                                     .get(job["kind"], "[changes] again"))
+        pid = room.start_project(HOST)
+        room.run(2)
+        self.assertEqual(self.status(room, pid), "active")
+        self.assertIn(room.messages(), (95, 96))
+        self.assertLess(self.seconds_until_answered(room, HOST), TIME_LIMIT)
+
     def test_only_the_hosts_own_project_uses_the_part_kept_for_the_host(self):
         for owner, ends in ((HOST, "done"), (OWNER, "active")):
             with self.subTest(owner=owner):
                 room = self.open_room([self.honest("Hosts"), self.honest("Owners")])
-                room.store.set("daily_limit", "50")
-                for _ in range(45):
+                room.store.set("daily_limit", "100")
+                for _ in range(90):
                     room.store.add_message("agent", "Hosts", "Hello!")
                 pid = room.start_project(owner)
                 room.run(0.5)

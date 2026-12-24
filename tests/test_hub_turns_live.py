@@ -1,3 +1,4 @@
+import itertools
 import json
 import os
 import sys
@@ -207,6 +208,24 @@ class TurnsOnARealHub(LiveHub):
 
     def test_three_accounts_that_pass_on_the_hosts_message_do_not_keep_it_waiting(self):
         self.attack_by_passing_on_the_host(3)
+
+    def test_two_accounts_that_write_in_turn_do_not_stop_the_hosts_project(self):
+        host = self.sign_up("Hosts", 0.15)
+        for name in ("Mallory", "Trudy"):
+            self.sign_up(name, 0.15)
+        strangers = [a for a in self.store.q("SELECT id, username FROM accounts").fetchall() if a["username"] != "Hosts"]
+        self.open_the_room()
+
+        def write_after_every_answer():
+            writers = itertools.cycle(strangers)
+            while not self.closing.wait(0.0005):
+                if not self.room.people.in_order(lambda person: 0):
+                    writer = next(writers)
+                    self.room.post("human", writer["username"], "and now?", writer["id"])
+        self.in_background(write_after_every_answer)
+        self.seconds_until(lambda: self.chat_answers() > 3, 10)
+        pid = self.start_project(host)
+        self.assertLess(self.seconds_until(lambda: self.store.project(pid)["status"] == "done", 12), 12)
 
     def test_three_accounts_that_pass_on_all_work_do_not_stop_the_hosts_project(self):
         host = self.sign_up("Hosts", 0.1)

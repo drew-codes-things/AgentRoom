@@ -135,8 +135,8 @@ SHORT_REST = 300
 PACE_BESIDE_A_PROJECT = 300
 SHARE_OF_THE_DAY_KEPT_FOR_THE_HOST = 0.1
 HOST_KEY_ACCOUNT = "host key"
-ANSWERS_THAT_HOLD_UP_WORK = 1
-ANSWERS_TO_THE_HOST_THAT_HOLD_UP_WORK = 3
+SHARE_OF_THE_DAY_KEPT_FOR_ANSWERS_TO_THE_HOST = 0.05
+TURNS_BEFORE_A_STEP = 3
 FAILED_STEPS_ALLOWED = 2
 FAILED_REVIEWS_ALLOWED = 2
 DELIVERED_STEPS_PER_EXTRA_FAILURE = 3
@@ -1402,12 +1402,12 @@ class Room:
         self.typed_dropped = {}      # agent id -> chat replies dropped as typed by a person
         self.order = TurnOrder()
         self.outcome, self.picked_up = "silence", False
-        self.turn_saw_up_to, self.next_answer_at, self.answers_beside_work = 0, 0, {}
+        self.turn_saw_up_to, self.next_answer_at, self.turns_since_a_step = 0, 0, 0
         self.s.put_half_done_tasks_back()
         self.people, hosts = PeopleWaiting(), self.s.host_ids()
         for account, message in self.s.people_not_answered_yet():
             self.people.write(account, account in hosts, message)
-        self.steps, self.said_what_it_waits_for = {}, set()
+        self.steps, self.said_what_it_waits_for, self.nobody_left_since = {}, set(), {}
         self.jobs = {}               # agent id -> task-project turn that agent is working on
         self.job_lock = threading.Lock()
         self.last_worked = {}        # agent id -> when it last got a task
@@ -1662,6 +1662,7 @@ class Room:
         self.s.finish_project(pid, status, outcome)
         self.drop_jobs(pid)
         self.steps.pop(pid, None)
+        self.nobody_left_since.pop(pid, None)
         if p["status"] == "active":
             word = "finished" if status == "done" else "stopped"
             self.post("system", "room", f"Project {word}: {p['title']} ({outcome})")
@@ -2218,7 +2219,9 @@ class Room:
             self.drain(aid)
             ag = self.s.agent(aid) or {"name": "an AI"}
             self.job_failed(job, ag, f"{ag['name']} ran out of time")
-        if self.s.get("paused") == "1" or self.day_is_used_up(self.s.is_of_a_host(p, self.s.host_ids())):
+        is_hosts = self.s.is_of_a_host(p, self.s.host_ids())
+        kept = SHARE_OF_THE_DAY_KEPT_FOR_ANSWERS_TO_THE_HOST if is_hosts else SHARE_OF_THE_DAY_KEPT_FOR_THE_HOST
+        if self.s.get("paused") == "1" or self.day_is_used_up(kept):
             return
         research = bool(p.get("max_rounds"))
         cap = self.s.num("project_max_turns") * (max(1, p["max_rounds"]) if research else 1)
@@ -2235,7 +2238,11 @@ class Room:
         # One job per home at a time: an owner's AIs usually share one GPU.
         busy_owners = {a["owner_id"] for a in everyone if a["id"] in busy and a["owner_id"] is not None}
         usable = [a for a in ready if self.failures(p["id"], a) <= FAILED_STEPS_ALLOWED]
-        if ready and not usable and not self.somebody_works_on(p["id"]) and (research or not self.all_is_handed_in(p["id"])):
+        if usable:
+            self.nobody_left_since.pop(p["id"], None)
+        elif ready and not self.somebody_works_on(p["id"]) and (research or not self.all_is_handed_in(p["id"])):
+            if self.may_still_come_back(p["id"], everyone):
+                return
             failed = sum(failed for _, failed in self.steps[p["id"]].values())
             return self.stop_undelivered(p["id"], f"nobody is left who hands in work, {failed} tries failed in all")
         kept_for_people = self.homes_kept_for_people(everyone)
@@ -2324,22 +2331,14 @@ class Room:
             self.post("system", "room", f"The project {p['title']} waits: it starts once {needed} AIs are online.")
 
     def homes_kept_for_people(self, agents):
-        waiting = self.people.in_order(lambda person: 0)
-        accounts = {person.account for person in waiting}
-        self.answers_beside_work = {a: n for a, n in self.answers_beside_work.items() if a in accounts}
-        kept = set()
-        for person in waiting:
-            if not self.holds_up_work(person):
-                continue
-            kept |= {self.order.home_of(a) for a in agents if not a["projects_only"] and a["id"] not in person.asked}
-        return kept
+        others_go_first = self.turns_since_a_step < TURNS_BEFORE_A_STEP and not self.day_is_used_up()
+        first = [p for p in self.people.in_order(lambda person: 0) if p.is_host or others_go_first]
+        return {self.order.home_of(a) for p in first for a in agents if not a["projects_only"] and a["id"] not in p.asked}
 
-    def holds_up_work(self, person):
-        most = ANSWERS_TO_THE_HOST_THAT_HOLD_UP_WORK if person.is_host else ANSWERS_THAT_HOLD_UP_WORK
-        return self.answers_beside_work.get(person.account, 0) < most and not self.day_is_used_up(person.is_host)
-
-    def count_answer_beside_work(self, person):
-        self.answers_beside_work[person.account] = self.answers_beside_work.get(person.account, 0) + 1
+    def may_still_come_back(self, pid, agents):
+        if not any(a["ready"] and self.failures(pid, a) <= FAILED_STEPS_ALLOWED for a in agents):
+            return False
+        return time.time() < self.nobody_left_since.setdefault(pid, time.time()) + self.s.num("task_timeout")
 
     # ---- research loop: research a round, propose ideas, check each against the web, repeat
     def research_step(self, p, idle, ready, everyone):
@@ -2870,10 +2869,8 @@ class Room:
         self.broadcast("state", self.state())
 
     # ---- scheduler
-    def day_is_used_up(self, for_the_host=False):
-        limit = self.s.num("daily_limit")
-        kept = 0 if for_the_host else limit * SHARE_OF_THE_DAY_KEPT_FOR_THE_HOST
-        return self.s.agent_messages_today() >= limit - kept
+    def day_is_used_up(self, share_kept=SHARE_OF_THE_DAY_KEPT_FOR_THE_HOST):
+        return self.s.agent_messages_today() >= self.s.num("daily_limit") * (1 - share_kept)
 
     def turn_limit(self, agent, others):
         waiting = self.people.in_order(lambda person: 0)
@@ -2935,8 +2932,8 @@ class Room:
             return
         worked_before = dict(self.last_worked)
         self.work_tick(project)
-        if self.last_worked != worked_before and not self.homes_kept_for_people(self.s.agents()):
-            self.answers_beside_work.clear()
+        if self.last_worked != worked_before:
+            self.turns_since_a_step = 0
 
     def chat_turn(self, project, beside_work):
         now = time.time()
@@ -2953,7 +2950,7 @@ class Room:
         person, willing = self.person_to_answer(here, free, awake)
         if person and now < self.next_answer_at:
             return False
-        if self.day_is_used_up(for_the_host=bool(person) and person.is_host):
+        if self.day_is_used_up(0 if person and person.is_host else SHARE_OF_THE_DAY_KEPT_FOR_THE_HOST):
             self.next_turn_at = now + 300
             return False
         by_time = [a for a in awake if a["id"] not in self.passes]
@@ -3012,9 +3009,9 @@ class Room:
             self.passes.add(a["id"])
             self.broadcast("state", self.state())
         self.order.count(a, time.time() - asked_at, self.outcome, person)
+        self.turns_since_a_step += not (person and person.is_host)
         if person and self.outcome == "answer":
             self.people.close(person, self.turn_saw_up_to)
-            self.count_answer_beside_work(person)
         elif person:
             person.asked = person.asked | {a["id"]}
             person.somebody_passed = person.somebody_passed or self.outcome == "pass"
