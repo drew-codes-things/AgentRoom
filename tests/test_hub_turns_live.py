@@ -72,7 +72,7 @@ class TurnsOnARealHub(LiveHub):
         def take_turns():
             while not self.closing.is_set():
                 turn = self.call("/api/agent/poll", token)["turn"]
-                if turn and not self.closing.wait(seconds):
+                if turn and not self.closing.wait(seconds(turn) if callable(seconds) else seconds):
                     says = answer(turn)
                     self.send_answer(token, {"turn_id": turn["id"], "text": says, "pass": says == "PASS"})
         self.in_background(take_turns)
@@ -84,10 +84,10 @@ class TurnsOnARealHub(LiveHub):
             self.assertEqual(refused.code, 409)
             refused.close()
 
-    def sign_up(self, name, seconds):
+    def sign_up(self, name, seconds, answer=lambda turn: work_for(turn) if turn.get("project") else "Hello!"):
         cookie, token = self.join(name), f"ar_{name}"
         self.store.q("""UPDATE agents SET token_hash=?, ready=1, tryout='{"state": "done"}' WHERE name=?""", (hub.h(token), name))
-        self.keep_taking_turns(token, seconds, lambda turn: work_for(turn) if turn.get("project") else "Hello!")
+        self.keep_taking_turns(token, seconds, answer)
         return cookie
 
     def write(self, cookie, text):
@@ -113,10 +113,13 @@ class TurnsOnARealHub(LiveHub):
     def chat_answers(self):
         return sum(m["kind"] == "agent" and m["text"] == "Hello!" for m in self.store.recent(10000))
 
-    def open_the_room(self):
+    def wait_until_all_are_online(self):
         deadline = time.time() + 5
         while len(self.room.online_ids()) < len(self.store.agents()) and time.time() < deadline:
             time.sleep(0.01)
+
+    def open_the_room(self):
+        self.wait_until_all_are_online()
         self.room.next_turn_at = 0
 
         def keep_ticking():
@@ -158,6 +161,62 @@ class TurnsOnARealHub(LiveHub):
         for _ in range(2):
             self.assertLess(self.seconds_until_chat_answer(host), TIME_LIMIT + 0.5)
 
+    def attack_by_passing_on_the_host(self, attackers):
+        jobs_of_the_host, passed_on = [], set()
+
+        def seconds_of_the_host(turn):
+            if turn.get("project"):
+                jobs_of_the_host.append(time.time())
+            return 500 / FASTER if turn.get("project") else 0.15
+
+        def pass_on_the_host(turn):
+            if turn.get("project"):
+                return "[changes] again" if turn["kind"] == "review" else "[task skill=writing]a[/task]" * 8
+            asked = [m["text"] for m in turn["messages"] if "host asks" in m["text"]]
+            key = (turn["you"], asked[-1] if asked else "")
+            if asked and key not in passed_on:
+                passed_on.add(key)
+                return "PASS"
+            return "Sure."
+        endless_work = lambda turn: pass_on_the_host(turn) if turn.get("project") else "Hello!"
+        host = self.sign_up("Hosts", seconds_of_the_host, endless_work)
+        names = ("Mallory", "Trudy", "Oscar")[:attackers]
+        strangers = [self.sign_up(name, lambda turn: 0.02 if turn.get("project") else 0.6, pass_on_the_host) for name in names]
+        self.open_the_room()
+        for _ in range(3):
+            for stranger in strangers:
+                self.start_project(stranger)
+
+        def keep_writing():
+            while not self.closing.wait(0.1):
+                for stranger in strangers:
+                    self.write(stranger, "go on")
+        self.in_background(keep_writing)
+        self.seconds_until(lambda: jobs_of_the_host, 10)
+        for number in range(4):
+            before = self.chat_answers()
+            self.write(host, f"host asks {number}")
+            asked = time.time()
+            waited = self.seconds_until(lambda: self.chat_answers() > before, 5 * TIME_LIMIT)
+            self.assertLess(waited, 1.5 * TIME_LIMIT)
+            self.assertEqual([t for t in jobs_of_the_host if asked + 0.1 < t < asked + waited - 0.02], [])
+            self.closing.wait(0.5)
+
+    def test_one_account_that_passes_on_the_hosts_message_does_not_keep_it_waiting(self):
+        self.attack_by_passing_on_the_host(1)
+
+    def test_three_accounts_that_pass_on_the_hosts_message_do_not_keep_it_waiting(self):
+        self.attack_by_passing_on_the_host(3)
+
+    def test_three_accounts_that_pass_on_all_work_do_not_stop_the_hosts_project(self):
+        host = self.sign_up("Hosts", 0.1)
+        for name in ("Mallory", "Trudy", "Oscar"):
+            self.sign_up(name, 0.02, lambda turn: "PASS")
+        self.open_the_room()
+        pid = self.start_project(host)
+        self.seconds_until(lambda: self.store.project(pid)["status"] != "active", 15)
+        self.assertEqual(self.store.project(pid)["status"], "done")
+
     def test_the_owner_chats_while_the_project_goes_on_to_its_end(self):
         self.sign_up("Hosts", 0.3)
         owner = self.sign_up("Owner", 0.3)
@@ -168,17 +227,44 @@ class TurnsOnARealHub(LiveHub):
         self.assertLess(self.seconds_until(lambda: self.store.project(pid)["status"] == "done", 15), 15)
 
     def test_a_project_nobody_delivers_stops_and_its_owner_starts_it_again(self):
-        self.sign_up("Hosts", 0.1)
-        owner, guest = self.sign_up("Owner", 60), self.join("Guest")
-        self.store.set("task_timeout", "1")
+        stopped = threading.Event()
+        seconds = lambda turn: 60 if stopped.is_set() else 0.02
+        _, owner, guest = [self.sign_up(name, seconds, lambda turn: "PASS") for name in ("Hosts", "Owner", "Guest")]
         self.open_the_room()
         pid = self.start_project(owner)
         self.assertLess(self.seconds_until(lambda: self.store.project(pid)["status"] == "cancelled", 15), 15)
+        stopped.set()
         self.assertIn("can start it again", self.store.project(pid)["outcome"])
         self.assertEqual(self.request("POST", f"/api/projects/{pid}/again", {}, guest)[0], 403)
-        self.assertEqual(self.request("POST", f"/api/projects/{pid}/again", {}, owner)[0], 200)
+        self.assertEqual(self.store.project(pid)["status"], "cancelled")
+        self.assertEqual(sorted(self.press_start_again(pid, owner, 8)), [200] + [409] * 7)
         self.assertEqual(self.store.project(pid)["status"], "active")
         self.assertEqual(self.request("POST", f"/api/projects/{pid}/again", {}, owner)[0], 409)
+
+    def press_start_again(self, pid, cookie, times):
+        answers, together = [], threading.Barrier(times)
+
+        def press():
+            together.wait()
+            answers.append(self.request("POST", f"/api/projects/{pid}/again", {}, cookie)[0])
+        presses = [threading.Thread(target=press) for _ in range(times)]
+        for thread in presses:
+            thread.start()
+        for thread in presses:
+            thread.join()
+        return answers
+
+    def test_start_again_counts_towards_the_five_projects_of_an_owner(self):
+        self.sign_up("Hosts", 0)
+        owner = self.sign_up("Owner", 0)
+        self.wait_until_all_are_online()
+        stopped = self.start_project(owner)
+        self.room.end_project(stopped, "cancelled", "stopped")
+        others = [self.start_project(owner) for _ in range(hub.MAX_OPEN_PROJECTS_PER_OWNER)]
+        self.assertEqual(self.request("POST", f"/api/projects/{stopped}/again", {}, owner)[0], 400)
+        self.assertEqual(self.store.project(stopped)["status"], "cancelled")
+        self.room.end_project(others[-1], "cancelled", "stopped")
+        self.assertEqual(self.request("POST", f"/api/projects/{stopped}/again", {}, owner)[0], 200)
 
     def test_two_ais_of_one_home_that_name_each_other_do_not_take_the_room(self):
         self.connect("Tweedle", 1, 0.1, "Your turn, Deedle")

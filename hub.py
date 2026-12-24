@@ -135,7 +135,10 @@ SHORT_REST = 300
 PACE_BESIDE_A_PROJECT = 300
 SHARE_OF_THE_DAY_KEPT_FOR_THE_HOST = 0.1
 HOST_KEY_ACCOUNT = "host key"
+ANSWERS_THAT_HOLD_UP_WORK = 1
+ANSWERS_TO_THE_HOST_THAT_HOLD_UP_WORK = 3
 FAILED_STEPS_ALLOWED = 2
+FAILED_REVIEWS_ALLOWED = 2
 DELIVERED_STEPS_PER_EXTRA_FAILURE = 3
 FIRST_SILENCE_REST = 60
 LONGEST_SILENCE_REST = 3600
@@ -1090,14 +1093,17 @@ class Store:
         accounts = self.q("SELECT id, username FROM accounts ORDER BY id").fetchall()
         return {a["id"] for a in accounts if a["username"].lower() in hosts} if hosts else {a["id"] for a in accounts[:1]}
 
+    @staticmethod
+    def is_of_a_host(project, hosts):
+        return project["owner_id"] in hosts or project["created_by"] in ("host", "room")
+
     def queued_projects(self):
         started = {r["owner_id"]: r["latest"] or 0 for r in
                    self.q("SELECT owner_id, MAX(started) latest FROM projects GROUP BY owner_id").fetchall()}
         hosts = self.host_ids()
 
         def place(project):
-            is_hosts = project["owner_id"] in hosts or project["created_by"] in ("host", "room")
-            return not is_hosts, started[project["owner_id"]], project["id"]
+            return not self.is_of_a_host(project, hosts), started[project["owner_id"]], project["id"]
         queued = self.q("SELECT id, owner_id, created_by FROM projects WHERE status='queued'").fetchall()
         return [project["id"] for project in sorted(queued, key=place)]
 
@@ -1109,9 +1115,17 @@ class Store:
         return self.project(queued[0])
 
     def queue_project_again(self, pid):
-        self.q("UPDATE projects SET status='queued', finished=NULL, outcome='', turns=0 WHERE id=?", (pid,))
+        queued = self.q("""UPDATE projects SET status='queued', finished=NULL, outcome='', turns=0
+                           WHERE id=? AND status='cancelled'""", (pid,)).rowcount
+        if not queued:
+            return False
         self.q("UPDATE tasks SET status='todo', declined='[]' WHERE project_id=? AND status IN ('todo','working')", (pid,))
         self.q("UPDATE tasks SET status='review' WHERE project_id=? AND status IN ('reviewing','testing')", (pid,))
+        return True
+
+    def put_half_done_tasks_back(self):
+        self.q("UPDATE tasks SET status=CASE status WHEN 'working' THEN 'todo' ELSE 'review' END "
+               "WHERE status IN ('working','reviewing') AND project_id IN (SELECT id FROM projects WHERE status='active')")
 
     def finish_project(self, pid, status, outcome):
         self.q("UPDATE projects SET status=?, finished=?, outcome=? WHERE id=? AND status IN ('active','queued')",
@@ -1150,13 +1164,14 @@ class Person:
     def __init__(self, account, is_host):
         self.account, self.is_host, self.waiting = account, is_host, []
         self.time_used, self.vain_turns, self.asked_again_at = 0, 0, 0
-        self.asked, self.somebody_passed = set(), False
+        self.asked, self.somebody_passed, self.asked_up_to = set(), False, 0
 
     def text(self):
         return "\n".join(m["text"] for m in self.waiting)
 
     def ask_everybody_again(self, when=0):
         self.asked, self.somebody_passed, self.asked_again_at = set(), False, when
+        self.asked_up_to = self.waiting[-1]["id"] if self.waiting else 0
 
 
 class PeopleWaiting:
@@ -1170,6 +1185,8 @@ class PeopleWaiting:
             if len(person.waiting) < MESSAGES_KEPT_WAITING_PER_ACCOUNT:
                 person.waiting = person.waiting + [message]
                 person.ask_everybody_again()
+            else:
+                person.waiting = person.waiting[:-1] + [message]
 
     def close(self, person, up_to):
         with self.lock:
@@ -1385,11 +1402,12 @@ class Room:
         self.typed_dropped = {}      # agent id -> chat replies dropped as typed by a person
         self.order = TurnOrder()
         self.outcome, self.picked_up = "silence", False
-        self.turn_saw_up_to, self.next_answer_at, self.work_may_go = 0, 0, False
+        self.turn_saw_up_to, self.next_answer_at, self.answers_beside_work = 0, 0, {}
+        self.s.put_half_done_tasks_back()
         self.people, hosts = PeopleWaiting(), self.s.host_ids()
         for account, message in self.s.people_not_answered_yet():
             self.people.write(account, account in hosts, message)
-        self.steps = {}
+        self.steps, self.said_what_it_waits_for = {}, set()
         self.jobs = {}               # agent id -> task-project turn that agent is working on
         self.job_lock = threading.Lock()
         self.last_worked = {}        # agent id -> when it last got a task
@@ -1651,20 +1669,32 @@ class Room:
         self.ensure_project()
 
     def start_project_again(self, pid, who):
+        if not self.s.queue_project_again(pid):
+            return False
         for task in self.s.tasks(pid):
             self.review_declined.pop(task["id"], None)
         self.plan_tries.pop(pid, None)
         self.research_tries = {key: tries for key, tries in self.research_tries.items() if key[0] != pid}
-        self.s.queue_project_again(pid)
         self.post("system", "room", f"{who} started a stopped project again: {self.s.project(pid, with_doc=False)['title']}")
         self.project_event()
         self.ensure_project()
+        return True
 
-    def count_step(self, pid, delivered, what=""):
-        done, failed = self.steps.get(pid, (0, 0))
-        self.steps[pid] = done, failed = done + delivered, failed + (not delivered)
-        if failed > FAILED_STEPS_ALLOWED + done // DELIVERED_STEPS_PER_EXTRA_FAILURE:
-            self.stop_undelivered(pid, f"nobody handed in {what}, {failed} tries failed in all")
+    def count_step(self, pid, agent, delivered):
+        known = self.s.agent(agent.get("id"))
+        if not known:
+            return
+        homes, home = self.steps.setdefault(pid, {}), self.order.home_of(known)
+        done, failed = homes.get(home, (0, 0))
+        homes[home] = done + delivered, failed + (not delivered)
+
+    def failures(self, pid, agent):
+        done, failed = self.steps.get(pid, {}).get(self.order.home_of(agent), (0, 0))
+        return max(0, failed - done // DELIVERED_STEPS_PER_EXTRA_FAILURE)
+
+    def first_in_line(self, pid, agents):
+        fewest = min((self.failures(pid, a) for a in agents), default=0)
+        return [a for a in agents if self.failures(pid, a) == fewest]
 
     def stop_undelivered(self, pid, why):
         self.end_project(pid, "cancelled", f"{why}; whoever started it or the host can start it again")
@@ -2188,9 +2218,7 @@ class Room:
             self.drain(aid)
             ag = self.s.agent(aid) or {"name": "an AI"}
             self.job_failed(job, ag, f"{ag['name']} ran out of time")
-        if late and self.s.project(p["id"], with_doc=False)["status"] != "active":
-            return
-        if self.s.get("paused") == "1" or self.day_is_used_up():
+        if self.s.get("paused") == "1" or self.day_is_used_up(self.s.is_of_a_host(p, self.s.host_ids())):
             return
         research = bool(p.get("max_rounds"))
         cap = self.s.num("project_max_turns") * (max(1, p["max_rounds"]) if research else 1)
@@ -2206,7 +2234,13 @@ class Room:
             busy.add(self.turn["agent_id"])
         # One job per home at a time: an owner's AIs usually share one GPU.
         busy_owners = {a["owner_id"] for a in everyone if a["id"] in busy and a["owner_id"] is not None}
-        idle = [a for a in ready if a["id"] not in busy and a["owner_id"] not in busy_owners]
+        usable = [a for a in ready if self.failures(p["id"], a) <= FAILED_STEPS_ALLOWED]
+        if ready and not usable and not self.somebody_works_on(p["id"]) and (research or not self.all_is_handed_in(p["id"])):
+            failed = sum(failed for _, failed in self.steps[p["id"]].values())
+            return self.stop_undelivered(p["id"], f"nobody is left who hands in work, {failed} tries failed in all")
+        kept_for_people = self.homes_kept_for_people(everyone)
+        idle = [a for a in usable if a["id"] not in busy and a["owner_id"] not in busy_owners
+                and self.order.home_of(a) not in kept_for_people]
         take = idle.remove
         def claim(a):                                # also blocks that owner's other AIs this tick
             take(a)
@@ -2219,17 +2253,20 @@ class Room:
         if not tasks:                                # 1. someone plans it
             if planning:
                 return
-            if self.plan_tries.get(p["id"], 0) >= 2:
+            if self.plan_tries.get(p["id"], 0) >= 2 and all(self.failures(p["id"], a) for a in usable):
                 self.s.add_task(p["id"], p["title"], "Do the whole brief in one go.", "writing")
                 self.post("system", "room", "No usable plan came back, so the whole brief is one task.")
                 return self.project_event()
-            a = self.pick(idle, "planning")
-            if a and len(ready) >= min(2, self.s.num("min_agents")):
+            needed = int(min(2, self.s.num("min_agents")))
+            if len(ready) < needed:
+                return self.say_what_it_waits_for(p, needed)
+            a = self.pick(self.first_in_line(p["id"], idle), "planning")
+            if a:
                 self.dispatch(a, "plan", p, None, everyone)
             return
         if all(t["status"] in ("done", "skipped") for t in tasks):
             if research:
-                return self.research_step(p, idle, ready, everyone)
+                return self.research_step(p, idle, usable, everyone)
             n = sum(t["status"] == "done" for t in tasks)
             return self.end_project(p["id"], "done", f"{n} task{'s' * (n != 1)} done, "
                                                      f"{len(self.s.files(p['id']))} files")
@@ -2244,42 +2281,65 @@ class Room:
         for t in tasks:                              # 2. hand out tasks that are ready
             if t["status"] != "todo" or (t["after"] and t["after"] not in finished):
                 continue
-            cands = [a for a in idle if a["id"] not in t["declined"]]
+            willing = [a for a in usable if a["id"] not in t["declined"]] or usable
+            cands = self.first_in_line(p["id"], [a for a in idle if a in willing])
             if t["review"] and any(a["id"] == t["assignee"] for a in cands):
                 a = next(a for a in cands if a["id"] == t["assignee"])   # fixes go back to whoever wrote it
             else:
-                skilled_somewhere = any(t["skill"] in a["skills"] for a in ready if a["id"] not in t["declined"])
+                skilled_somewhere = any(t["skill"] in a["skills"] for a in willing if not self.failures(p["id"], a))
                 if t["skill"] and skilled_somewhere and not any(t["skill"] in a["skills"] for a in cands):
                     continue                         # wait for the AI that's good at this
                 a = self.pick(cands, t["skill"])
             if a:
                 self.dispatch(a, "work", p, t, everyone)
                 claim(a)
-        if self.nobody_is_left_for(p["id"], tasks, finished, ready):
-            return self.stop_undelivered(p["id"], "every AI here turned a task down")
         for t in tasks:                              # 3. reviews, ideally by an AI from another home
             if t["status"] != "review":
                 continue
-            others = [a for a in ready if a["id"] != t["assignee"]]
-            if not others:
-                self.s.set_task(t["id"], status="done", review="(accepted: no other AI online to review it)")
+            others, declined = [a for a in usable if a["id"] != t["assignee"]], self.review_declined.get(t["id"], [])
+            if not others or len(declined) > FAILED_REVIEWS_ALLOWED:
+                why = f"{len(declined)} tries to review it failed" if declined else "no other AI online to review it"
+                self.s.set_task(t["id"], status="done", review=f"(accepted: {why})")
                 self.project_event()
                 continue
-            cands = [a for a in idle if a["id"] != t["assignee"]
-                     and a["id"] not in self.review_declined.get(t["id"], set())] or \
+            cands = [a for a in idle if a["id"] != t["assignee"] and a["id"] not in declined] or \
                     [a for a in idle if a["id"] != t["assignee"]]
             owner = (self.s.agent(t["assignee"]) or {}).get("owner_id") if t["assignee"] else None
-            a = self.pick(cands, "review", also=t["skill"], avoid_owner=owner)
+            a = self.pick(self.first_in_line(p["id"], cands), "review", also=t["skill"], avoid_owner=owner)
             if a:
                 self.dispatch(a, "review", p, t, everyone)
                 claim(a)
 
-    def nobody_is_left_for(self, pid, tasks, finished, ready):
+    def all_is_handed_in(self, pid):
+        states = {t["status"] for t in self.s.tasks(pid)}
+        return bool(states) and "todo" not in states
+
+    def somebody_works_on(self, pid):
         with self.job_lock:
-            somebody_works = any(j["project_id"] == pid for j in self.jobs.values())
-        open_tasks = [t for t in tasks if t["status"] not in ("done", "skipped") and (not t["after"] or t["after"] in finished)]
-        return not somebody_works and bool(ready) and bool(open_tasks) and all(
-            t["status"] == "todo" and {a["id"] for a in ready} <= set(t["declined"]) for t in open_tasks)
+            return any(j["project_id"] == pid for j in self.jobs.values())
+
+    def say_what_it_waits_for(self, p, needed):
+        if p["id"] not in self.said_what_it_waits_for:
+            self.said_what_it_waits_for.add(p["id"])
+            self.post("system", "room", f"The project {p['title']} waits: it starts once {needed} AIs are online.")
+
+    def homes_kept_for_people(self, agents):
+        waiting = self.people.in_order(lambda person: 0)
+        accounts = {person.account for person in waiting}
+        self.answers_beside_work = {a: n for a, n in self.answers_beside_work.items() if a in accounts}
+        kept = set()
+        for person in waiting:
+            if not self.holds_up_work(person):
+                continue
+            kept |= {self.order.home_of(a) for a in agents if not a["projects_only"] and a["id"] not in person.asked}
+        return kept
+
+    def holds_up_work(self, person):
+        most = ANSWERS_TO_THE_HOST_THAT_HOLD_UP_WORK if person.is_host else ANSWERS_THAT_HOLD_UP_WORK
+        return self.answers_beside_work.get(person.account, 0) < most and not self.day_is_used_up(person.is_host)
+
+    def count_answer_beside_work(self, person):
+        self.answers_beside_work[person.account] = self.answers_beside_work.get(person.account, 0) + 1
 
     # ---- research loop: research a round, propose ideas, check each against the web, repeat
     def research_step(self, p, idle, ready, everyone):
@@ -2290,7 +2350,7 @@ class Room:
         ideas = self.s.ideas(pid, rnd)
         tries = lambda step: self.research_tries.get((pid, rnd, step), 0)
         if not ideas and tries("ideas") < 2:         # a. someone proposes ideas from the findings
-            a = self.pick(idle, "research", also="planning")
+            a = self.pick(self.first_in_line(pid, idle), "research", also="planning")
             if a:
                 self.dispatch_research(a, "ideas", p, everyone, [])
             return
@@ -2315,7 +2375,7 @@ class Room:
             if not cands and step == "check" and not [a for a in ready if a["name"] not in seen]:
                 cands = [a for a in idle if a["name"] not in {n for i in todo for n in i["checkers"]}]
             authors = {x["owner_id"] for x in everyone if x["name"] in {i["author"] for i in todo}}
-            a = self.pick(cands, "review", also="research", avoid_owner=next(iter(authors), None))
+            a = self.pick(self.first_in_line(pid, cands), "review", also="research", avoid_owner=next(iter(authors), None))
             if a:
                 self.dispatch_research(a, step, p, everyone, todo)
             return
@@ -2396,7 +2456,7 @@ class Room:
             self.s.rebuild_doc(pid)
             self.post("agent", agent["name"], f"[proposed {len(found[:3])} idea{'s' * (len(found[:3]) != 1)}: "
                       + "; ".join(f[0] for f in found[:3])[:500] + "]")
-            self.count_step(pid, True)
+            self.count_step(pid, agent, True)
             return self.project_event()
         ids = {i["seq"]: i for i in self.s.ideas(pid, rnd) if i["id"] in job["idea_ids"]}
         tally = {"new": 0, "known": 0}
@@ -2419,7 +2479,7 @@ class Room:
         self.post("agent", agent["name"], f"[checked {sum(tally.values())} idea{'s' * (sum(tally.values()) != 1)}"
                   + (" (second opinion)" if job["step"] == "confirm" else "")
                   + f": {tally['new']} look new, {tally['known']} already known]")
-        self.count_step(pid, True)
+        self.count_step(pid, agent, True)
         self.project_event()
 
     def job_failed(self, job, agent, why):
@@ -2432,7 +2492,7 @@ class Room:
             key = (job["project_id"], job["round"], job["step"])
             self.research_tries[key] = self.research_tries.get(key, 0) + 1
             self.post("system", "room", f"{why}; the research loop will ask again.")
-            self.count_step(job["project_id"], False, "new ideas" if job["kind"] == "ideas" else "the check of the ideas")
+            self.count_step(job["project_id"], agent, False)
             return self.project_event()
         t = self.s.task(job["task_id"]) if job["task_id"] else None
         if job["kind"] == "plan":
@@ -2440,12 +2500,12 @@ class Room:
         elif job["kind"] == "work" and t:
             self.s.set_task(t["id"], status="todo", declined=t["declined"] + [agent.get("id")])
         elif t:
-            self.review_declined.setdefault(t["id"], set()).add(agent.get("id"))
+            self.review_declined.setdefault(t["id"], []).append(agent.get("id"))
             self.s.set_task(t["id"], status="review", reviewer=None)
         what = {"plan": "the plan", "work": f"task {t['seq'] if t else '?'}",
                 "review": f"the review of task {t['seq'] if t else '?'}"}[job["kind"]]
         self.post("system", "room", f"{why} on {what}; someone else will pick it up.")
-        self.count_step(job["project_id"], False, what)
+        self.count_step(job["project_id"], agent, False)
         self.project_event()
 
     def clean_path(self, path):
@@ -2515,7 +2575,7 @@ class Room:
             if not found:
                 self.plan_tries[p["id"]] = self.plan_tries.get(p["id"], 0) + 1
                 self.post("agent", agent["name"], text[:600] + "\n[no tasks found in the plan; asking again]")
-                self.count_step(p["id"], False, "a plan with tasks")
+                self.count_step(p["id"], agent, False)
                 return self.project_event()
             base = self.s.q("SELECT COALESCE(MAX(seq),0) n FROM tasks WHERE project_id=?", (p["id"],)).fetchone()["n"]
             for i, (title, detail, skill, after) in enumerate(found, 1):
@@ -2530,7 +2590,7 @@ class Room:
             chat = PROJECT_NAME_RE.sub("", TASK_RE.sub("", text)).strip()
             self.post("agent", agent["name"], (chat[:500] + "\n" if chat else "") +
                       f"[planned {len(found)} tasks: " + "; ".join(f[0] for f in found)[:600] + "]")
-            self.count_step(p["id"], True)
+            self.count_step(p["id"], agent, True)
             return self.project_event()
 
         if job["kind"] == "work":
@@ -2575,7 +2635,7 @@ class Room:
             if skipped:
                 bits.append("[not saved: " + ", ".join(skipped) + "]")
             self.post("agent", agent["name"], "\n".join(bits))
-            self.count_step(p["id"], True)
+            self.count_step(p["id"], agent, True)
             if test:
                 self.bench_event()
             return self.project_event()
@@ -2597,7 +2657,7 @@ class Room:
         if t["assignee"] and t["skill"] in SKILLS:     # real work teaches the room what each AI is good at
             self.s.add_evidence(t["assignee"], {t["skill"]: 1.0 if verdict == "approved" else 0.0}, 1.0)
         self.post("agent", agent["name"], f"[review of task {t['seq']}: {verdict}] {notes[:600]}".strip())
-        self.count_step(p["id"], True)
+        self.count_step(p["id"], agent, True)
         self.project_event()
 
     # ---- probes: the host's timed test turns (hub.py probe), one at a time, only to a free AI
@@ -2845,7 +2905,7 @@ class Room:
                 return person, can_answer
             if here and all(a["id"] in person.asked for a in here):
                 if person.somebody_passed:
-                    self.people.close(person, person.waiting[-1]["id"])
+                    self.people.close(person, person.asked_up_to)
                 else:
                     person.ask_everybody_again(time.time() + SHORT_REST)
         return None, []
@@ -2873,11 +2933,10 @@ class Room:
         works = bool(project) and project.get("mode") == "tasks"
         if self.chat_turn(None if works else project, works) or not works:
             return
-        waiting = self.people.in_order(lambda person: 0) if time.time() < self.next_answer_at else []
-        everybody_had_a_turn = all(person.time_used for person in waiting)
-        if not waiting or (self.work_may_go and everybody_had_a_turn):
-            self.work_may_go = False
-            self.work_tick(project)
+        worked_before = dict(self.last_worked)
+        self.work_tick(project)
+        if self.last_worked != worked_before and not self.homes_kept_for_people(self.s.agents()):
+            self.answers_beside_work.clear()
 
     def chat_turn(self, project, beside_work):
         now = time.time()
@@ -2953,9 +3012,9 @@ class Room:
             self.passes.add(a["id"])
             self.broadcast("state", self.state())
         self.order.count(a, time.time() - asked_at, self.outcome, person)
-        self.work_may_go = self.outcome == "answer"
         if person and self.outcome == "answer":
             self.people.close(person, self.turn_saw_up_to)
+            self.count_answer_beside_work(person)
         elif person:
             person.asked = person.asked | {a["id"]}
             person.somebody_passed = person.somebody_passed or self.outcome == "pass"
@@ -4059,7 +4118,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, {"error": NOT_YOUR_PROJECT_MESSAGE})
         if not self.is_host(role, acct) and s.open_projects_by(acct["id"]) >= MAX_OPEN_PROJECTS_PER_OWNER:
             return self.send(400, {"error": f"you can have up to {MAX_OPEN_PROJECTS_PER_OWNER} projects waiting or running"})
-        self.room.start_project_again(project["id"], who)
+        if not self.room.start_project_again(project["id"], who):
+            return self.send(409, {"error": "only a stopped project can be started again"})
         return self.send(200, {"ok": True})
 
     def join(self, b):
