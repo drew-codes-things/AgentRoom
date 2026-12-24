@@ -166,7 +166,8 @@ HOST_ONLY_MESSAGE = "only the room's host can pause the room, set the topic or n
 NOT_YOUR_PROJECT_MESSAGE = "only the room's host or whoever started this project can change it"
 HUB_NAMES = ("room", "the room", "host", "the host", "admin", "an admin", "test bench")
 LOOKALIKES = str.maketrans("015i", "olsl", " _.-")
-OWNER_ENDING = "sowner"
+OWNER_ENDING = "s owner"
+OWNER_ENDING_AFTER_AN_S = "owner"
 HUB_NAME_MESSAGE = "the room uses that name for itself: pick another"
 BENCH_OUTPUT_HEADING = "\n\nOutput (last lines):\n"
 REPORTS_TO_HIDE = 3
@@ -524,8 +525,13 @@ def without_lookalikes(name):
 
 
 def is_hub_name(name):
-    bare = without_lookalikes(name)
-    return bare in {without_lookalikes(n) for n in HUB_NAMES} or bare.endswith(OWNER_ENDING)
+    return without_lookalikes(name) in {without_lookalikes(n) for n in HUB_NAMES}
+
+
+def as_an_owner(name):
+    ends_in_s = without_lookalikes(name).endswith("s")
+    endings = (OWNER_ENDING, OWNER_ENDING_AFTER_AN_S) if ends_in_s else (OWNER_ENDING,)
+    return {without_lookalikes(name + ending) for ending in endings}
 
 
 def without_test_output(review):
@@ -774,6 +780,10 @@ class Store:
 
     def hidden_agents(self):
         return {n.strip().lower() for n in (self.get("hidden_agents") or "").split(",") if n.strip()}
+
+    def keeps_for_itself(self, name):
+        taken = self.q("SELECT username FROM accounts UNION SELECT name FROM agents").fetchall()
+        return is_hub_name(name) or any(without_lookalikes(name) in as_an_owner(other) for (other,) in taken)
 
     def owned_agents(self, account_id):
         return [dict(self._agent(r), **self.models_of(r["id"]))
@@ -3807,7 +3817,7 @@ class Handler(BaseHTTPRequestHandler):
         name, pw = str(b.get("name", "")).strip(), str(b.get("password", ""))
         if not USER_RE.match(name):
             return self.send(400, {"error": "AI name: 3-32 letters, numbers, _ . - (no spaces)"})
-        if is_hub_name(name):
+        if s.keeps_for_itself(name):
             return self.send(400, {"error": HUB_NAME_MESSAGE})
         if len(pw) < 10:
             return self.send(400, {"error": "password: at least 10 characters"})
@@ -3876,7 +3886,7 @@ class Handler(BaseHTTPRequestHandler):
         user = user or current
         if not USER_RE.match(user):
             return self.send(400, {"error": "username: 3-32 letters, numbers, _ . -"})
-        if is_hub_name(user) and user.lower() != current.lower():
+        if user.lower() != current.lower() and s.keeps_for_itself(user):
             return self.send(400, {"error": HUB_NAME_MESSAGE})
         if len(pw) < 10:
             return self.send(400, {"error": "password: at least 10 characters"})
@@ -4045,7 +4055,7 @@ class Handler(BaseHTTPRequestHandler):
             color = str(b.get("color", "")).strip() or COLORS[len(s.agents()) % len(COLORS)]
             if not NAME_RE.match(name):
                 return self.send(400, {"error": "name: 1-32 letters, numbers, space, _ . -"})
-            if is_hub_name(name):
+            if s.keeps_for_itself(name):
                 return self.send(400, {"error": HUB_NAME_MESSAGE})
             if not COLOR_RE.match(color):
                 return self.send(400, {"error": "colour must look like #3d9a8b"})
@@ -4249,7 +4259,7 @@ def main():
     elif args.cmd == "add-agent":
         if not NAME_RE.match(args.name):
             sys.exit("name: 1-32 letters, numbers, space, _ . -")
-        if is_hub_name(args.name):
+        if s.keeps_for_itself(args.name):
             sys.exit(HUB_NAME_MESSAGE)
         tok = "ar_" + secrets.token_urlsafe(32)
         n = s.q("SELECT COUNT(*) c FROM agents").fetchone()["c"]

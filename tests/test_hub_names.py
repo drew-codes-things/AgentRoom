@@ -31,8 +31,21 @@ class NamesTheHubUses(LiveHub):
         code = self.store.new_invite(self.store.agent_by_name("owner")["id"])
         self.assertTrue(self.refused("/api/setup", {"code": code, "username": "r00m", "password": "a-long-password"}))
 
+    def test_a_name_that_ends_in_owner_is_fine_when_it_is_nobodys(self):
+        for name in ("BossOwner", "JamesOwner", "Seconds_owner"):
+            with self.subTest(name=name):
+                self.join(name)
+
+    def test_a_name_that_ends_in_s_has_an_owner_too(self):
+        self.join("James")
+        for name in ("JamesOwner", "Jame5_0wner", "James.s.owner"):
+            with self.subTest(name=name):
+                self.assertTrue(self.refused("/api/join", {"name": name, "password": "a-long-password"}))
+        self.join("BossOwner")
+
     def test_nobody_takes_a_name_that_reads_as_somebodys_owner(self):
         cookie = self.join("owner")
+        self.assertEqual(self.request("POST", "/api/me/agents", {"name": "Second"}, cookie=cookie)[0], 200)
         for name in ("Seconds_owner", "second-s-owner", "Second.5.0wner"):
             with self.subTest(name=name):
                 self.assertTrue(self.refused("/api/join", {"name": name, "password": "a-long-password"}))
