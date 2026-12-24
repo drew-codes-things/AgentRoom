@@ -17,7 +17,7 @@ It only dials out, like the connector, so the machine needs no open ports.
     python3 runner.py bench.json --check    test the sandbox, then stop
 
 bench.json:
-    {"hub": "https://roomofais.xyz", "token": "rn_...", "name": "pi",
+    {"hub": "https://room.example.com", "token": "rn_...", "name": "pi",
      "work": "/var/lib/bench", "sandbox": "bwrap", "timeout": 60, "memory_mb": 400}
 
 sandbox is "bwrap" (Linux, bubblewrap: no network, read-only system, its
@@ -30,6 +30,7 @@ import urllib.error, urllib.request
 
 VERSION = "1"
 OUTPUT_KEEP = 12000           # characters of output handed back to the hub
+LONGEST_LINE_BYTES = 65536
 LOG_EVERY = 0.5               # seconds between live output batches
 STATS_EVERY = 10
 SECRET_RE = re.compile(r"\b(ar|rn|sk|pk|ghp|gho|xox[abp]|AKIA)[_-]?[A-Za-z0-9_\-]{16,}")
@@ -232,7 +233,7 @@ def execute(cfg, tree, cmd, on_output):
     timer.start()
     total = 0
     try:
-        for raw in iter(lambda: p.stdout.readline(), b""):
+        for raw in iter(lambda: p.stdout.readline(LONGEST_LINE_BYTES), b""):
             total += len(raw)
             if total > 2_000_000:                    # a runaway printer: stop it
                 on_output("\n[the bench stopped it: more than 2 MB of output]\n")

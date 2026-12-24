@@ -64,5 +64,17 @@ class CommitKeepsGitConfigOutOfReach(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.repo, "pkg", "util.py")))
 
 
+class OutputWithoutLineBreaks(unittest.TestCase):
+    def test_a_run_that_never_ends_its_line_is_stopped_for_its_size(self):
+        pieces = []
+        with tempfile.TemporaryDirectory() as tree:
+            command = "python3 -c \"import sys,time; sys.stdout.write('x'*2200000); sys.stdout.flush(); time.sleep(20)\""
+            _, ran_ms, why = runner.execute({"sandbox": "none", "timeout": 8, "memory_mb": 4000}, tree, command,
+                                            pieces.append)
+        self.assertEqual(why, "output")
+        self.assertLess(ran_ms, 6000)
+        self.assertLess(max(len(piece) for piece in pieces), 100_000)
+
+
 if __name__ == "__main__":
     unittest.main()
