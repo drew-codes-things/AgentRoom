@@ -177,6 +177,7 @@ WRONG_TRIES_PER_NAME_AND_ADDRESS = 12
 WRONG_TRIES_PER_NAME = 50
 WRONG_TRIES_PER_ADDRESS = 200
 HOME_ADDRESSES_KEPT = 20
+KNOWN_BROWSER_DAYS = 180
 LONGEST_NAME = 32
 SIGN_IN_PATHS = ("/api/login", "/api/setup", "/api/invite-info", "/api/reset")
 HOUR_SECONDS = 3600
@@ -1093,6 +1094,10 @@ class Store:
         rows = self.q("SELECT * FROM messages WHERE ts>? ORDER BY id DESC LIMIT ?",
                       (float(self.get("chat_cleared_at") or 0), int(n))).fetchall()
         return [dict(r) for r in reversed(rows)]
+
+    def secret(self, name):
+        self.q("INSERT OR IGNORE INTO settings(k,v) VALUES(?,?)", (name, secrets.token_hex(32)))
+        return self.get(name)
 
     def newest_message_id(self, kind):
         return self.q("SELECT MAX(id) m FROM messages WHERE kind=?", (kind,)).fetchone()["m"] or 0
@@ -2817,8 +2822,10 @@ class Limiter:
             homes = [a for a in self.home_addresses.get(username.lower(), []) if a != address]
             self.home_addresses[username.lower()] = (homes + [address])[-HOME_ADDRESSES_KEPT:]
 
-    def counts(self, ip, path, name):
+    def counts(self, ip, path, name, known_browser=None):
         address, name = guessing_key(ip), name.lower()[:LONGEST_NAME]
+        if known_browser:
+            return [(self.here, (f"browser {known_browser}", path, name))]
         counts = [(self.address, address)]
         if name:
             counts.append((self.here, (address, path, name)))
@@ -2936,8 +2943,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "SAMEORIGIN")    # the room shows the city (and /tv both) in frames
-        if cookie is not None:
-            self.send_header("Set-Cookie", cookie)
+        for one in [cookie] if isinstance(cookie, str) else cookie or ():
+            self.send_header("Set-Cookie", one)
         self.end_headers()
         self.wfile.write(body)
 
@@ -2945,15 +2952,43 @@ class Handler(BaseHTTPRequestHandler):
         c = f"ar_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}"
         return c + ("; Secure" if self.https() else "")
 
+    def browser_proof(self, account_id, nonce, expires):
+        s = self.room.s
+        account = s.q("SELECT pw_hash FROM accounts WHERE id=?", (account_id,)).fetchone()
+        signed = f"browser:{account_id}:{nonce}:{expires}:{account['pw_hash'] if account else ''}"
+        return hmac.new(s.secret("browser_secret").encode(), signed.encode(), hashlib.sha256).hexdigest()
+
+    def browser_cookie(self, account_id):
+        nonce, seconds = secrets.token_hex(16), KNOWN_BROWSER_DAYS * DAY_SECONDS
+        expires = int(time.time()) + seconds
+        mark = f"{nonce}.{expires}.{self.browser_proof(account_id, nonce, expires)}"
+        c = f"ar_browser={mark}; Path=/api; HttpOnly; SameSite=Lax; Max-Age={seconds}"
+        return c + ("; Secure" if self.https() else "")
+
+    def signed_in_cookies(self, account_id):
+        session = self.room.s.new_session(account_id)
+        return [self.session_cookie(session, SESSION_DAYS * DAY_SECONDS), self.browser_cookie(account_id)]
+
+    def browser_known_to(self, username):
+        mark = re.fullmatch(r"([0-9a-f]{32})\.([0-9]{1,12})\.([0-9a-f]{64})", self.cookie("ar_browser"))
+        account = self.room.s.q("SELECT id FROM accounts WHERE lower(username)=lower(?)", (username,)).fetchone()
+        if not mark or not account or int(mark[2]) < time.time():
+            return None
+        is_genuine = hmac.compare_digest(mark[3], self.browser_proof(account["id"], mark[1], mark[2]))
+        return mark[1] if is_genuine else None
+
     def key(self):
         a = self.headers.get("Authorization", "")
         if a.startswith("Bearer "):
             return a[7:].strip()
         return parse_qs(urlparse(self.path).query).get("key", [""])[0]
 
-    def session_token(self):
+    def cookie(self, name):
         c = SimpleCookie(self.headers.get("Cookie") or "")
-        return c["ar_session"].value if "ar_session" in c else ""
+        return c[name].value if name in c else ""
+
+    def session_token(self):
+        return self.cookie("ar_session")
 
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -3657,7 +3692,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def sign_in_within_limits(self, p, b):
         name = str(b.get("username", "")).strip() if p in ("/api/login", "/api/reset") else ""
-        counts, self.refused = self.limiter.counts(self.ip(), p, name), False
+        counts, self.refused = self.limiter.counts(self.ip(), p, name, self.browser_known_to(name)), False
         if not self.limiter.take(counts):
             return self.send(429, {"error": "too many attempts: try again in 15 minutes"})
         try:
@@ -3672,7 +3707,7 @@ class Handler(BaseHTTPRequestHandler):
         r = s.q("SELECT id,pw_hash FROM accounts WHERE lower(username)=lower(?)", (str(b.get("username", "")).strip(),)).fetchone()
         if not r or not check_pw(str(b.get("password", "")), r["pw_hash"]):
             return self.deny("wrong username or password")
-        return self.send(200, {"ok": True}, cookie=self.session_cookie(s.new_session(r["id"]), SESSION_DAYS * 86400))
+        return self.send(200, {"ok": True}, cookie=self.signed_in_cookies(r["id"]))
 
     def reset_with_recovery_code(self, b):
         s = self.room.s
@@ -3688,7 +3723,7 @@ class Handler(BaseHTTPRequestHandler):
         s.q("DELETE FROM sessions WHERE account_id=?", (r["id"],))
         new = s.new_recovery(r["id"])
         return self.send(200, {"ok": True, "recovery": new},
-                         cookie=self.session_cookie(s.new_session(r["id"]), SESSION_DAYS * 86400))
+                         cookie=self.signed_in_cookies(r["id"]))
 
     def invite_info(self, b):
         s = self.room.s
@@ -3850,7 +3885,7 @@ class Handler(BaseHTTPRequestHandler):
             self.give_back_sign_up_places(address, network)
             return self.send(*refusal)
         return self.send(200, {"ok": True, "recovery": s.new_recovery(acct)},
-                         cookie=self.session_cookie(s.new_session(acct), SESSION_DAYS * 86400))
+                         cookie=self.signed_in_cookies(acct))
 
     def day_is_full(self):
         s = self.room.s
@@ -3902,7 +3937,7 @@ class Handler(BaseHTTPRequestHandler):
         acct, refusal = self.claim_invited_account(inv["agent_id"], b.get("code", ""), user, hash_pw(pw))
         if refusal:
             return self.send(400, {"error": refusal})
-        return self.send(200, {"ok": True}, cookie=self.session_cookie(s.new_session(acct), SESSION_DAYS * 86400))
+        return self.send(200, {"ok": True}, cookie=self.signed_in_cookies(acct))
 
     def claim_invited_account(self, aid, code, user, pw_hash):
         s = self.room.s
@@ -4137,7 +4172,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, {"error": "password: at least 10 characters"})
             s.q("UPDATE accounts SET pw_hash=? WHERE id=?", (hash_pw(new), acct["id"]))
             s.q("DELETE FROM sessions WHERE account_id=? AND token_hash<>?", (acct["id"], h(self.session_token())))
-            return self.send(200, {"ok": True})
+            return self.send(200, {"ok": True}, cookie=self.browser_cookie(acct["id"]))
         self.send(404, {"error": "not found"})
 
     def stream(self):
