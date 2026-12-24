@@ -61,9 +61,10 @@ class PhoneApps(unittest.TestCase):
 
     def test_the_iphone_app_starts_where_the_newer_web_library_is_missing(self):
         settings = read(f"{IOS}/Config.xcconfig")
-        self.assertRegex(settings, r"(?m)^OTHER_LDFLAGS = .*-weak-lswiftWebKit$")
+        self.assertIn("\nOPTIONAL_LIBRARIES = -weak-lswiftWebKit\n", settings)
+        self.assertIn("\nOTHER_LDFLAGS = $(inherited) $(OPTIONAL_LIBRARIES)\n", settings)
         for sdk in ("iphoneos18*", "iphonesimulator18*"):
-            self.assertIn(f"\nOTHER_LDFLAGS[sdk={sdk}] = $(inherited)\n", settings)
+            self.assertIn(f"\nOPTIONAL_LIBRARIES[sdk={sdk}] =\n", settings)
         self.assertIn("grep swiftWebKit | grep -v weak", read(f"{IOS}/build-ipa.sh"))
 
     def test_the_about_page_keeps_the_credit(self):

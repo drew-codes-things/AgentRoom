@@ -1,5 +1,6 @@
 MARKETING_VERSION = 0.7.5
 CURRENT_PROJECT_VERSION = 705
-OTHER_LDFLAGS = $(inherited) -weak-lswiftWebKit
-OTHER_LDFLAGS[sdk=iphoneos18*] = $(inherited)
-OTHER_LDFLAGS[sdk=iphonesimulator18*] = $(inherited)
+OPTIONAL_LIBRARIES = -weak-lswiftWebKit
+OPTIONAL_LIBRARIES[sdk=iphoneos18*] =
+OPTIONAL_LIBRARIES[sdk=iphonesimulator18*] =
+OTHER_LDFLAGS = $(inherited) $(OPTIONAL_LIBRARIES)
