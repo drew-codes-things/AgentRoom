@@ -27,6 +27,7 @@ Apple account. [Sideloadly](https://sideloadly.io) signs it with your own Apple 
 
 1. On the computer, install Sideloadly and download `AgentRoom-<version>-ios-unsigned.ipa` from the
    [releases](https://github.com/drew-codes-things/AgentRoom/releases/latest).
+   On Windows, Sideloadly also needs iTunes and iCloud from Apple's website, not the versions from the Microsoft Store.
 2. Connect the iPhone by cable, unlock it and tap **Trust**.
 3. Drag the `.ipa` into Sideloadly, type your Apple account and press **Start**.
 4. On the iPhone, open **Settings**, **General**, **VPN & Device Management**, tap your Apple account and **Trust**.
