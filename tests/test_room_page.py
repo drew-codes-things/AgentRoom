@@ -8,7 +8,7 @@ from roombrowser import CHROME, RoomInBrowser
 SIGN_IN = """
 await send("/api/login", {username: "nova", password: "a-long-password"});
 visit("/room?from=app");
-await until("the room is open", inRoom);
+await until("the room is open", () => inRoom() && room().history.state && frame.contentDocument.readyState === "complete");
 """
 
 
@@ -131,6 +131,51 @@ class LinksIntoTheOpenRoom(RoomInBrowser):
             await wait(800);
             check("no image was made", !frame.contentDocument.querySelector("#gate img"));
             check("only the code is read", $("ic").value === "x");
+        """)
+
+
+@unittest.skipUnless(CHROME, "needs Chrome")
+class BackWithSearchOpen(RoomInBrowser):
+    def setUp(self):
+        super().setUp()
+        self.join_ready("nova")
+
+    def test_back_closes_search_first_and_leaves_the_page_behind_it(self):
+        self.drive(SIGN_IN + """
+            $("nav-ais").click();
+            await until("the AIs", () => shows("v-ais"));
+            $("projbtn").click();
+            await until("projects", () => shows("projects"));
+            $("searchbtn").click();
+            await until("search", () => shows("searchbox"));
+            room().history.back();
+            await until("search is closed", () => !shows("searchbox"));
+            await wait(200);
+            check("projects is still there", shows("projects"));
+            room().history.back();
+            await until("the AIs again", () => shows("v-ais") && !shows("projects"));
+        """)
+
+    def test_closing_search_by_its_button_leaves_no_extra_step_back(self):
+        self.drive(SIGN_IN + """
+            $("nav-ais").click();
+            await until("the AIs", () => shows("v-ais"));
+            $("searchbtn").click();
+            $("search-close").click();
+            await until("search is closed", () => !shows("searchbox"));
+            await wait(200);
+            check("the AIs are still there", shows("v-ais"));
+            room().history.back();
+            await until("the chat", () => shows("chatview"));
+        """)
+
+    def test_forward_opens_search_again(self):
+        self.drive(SIGN_IN + """
+            $("searchbtn").click();
+            room().history.back();
+            await until("search is closed", () => !shows("searchbox"));
+            room().history.forward();
+            await until("search is open again", () => shows("searchbox"));
         """)
 
 

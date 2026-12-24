@@ -633,6 +633,8 @@ const REOPEN = {projects: () => openProjects(), "s-themes": () => openThemes(), 
 addEventListener("popstate", e => {
   const place = e.state && e.state.place;
   if (!place || here === null) return;
+  $("searchbox").hidden = !e.state.searching;
+  if (place === here && document.body.classList.contains("inroom")) return;
   returnToRoom();
   here = place;
   const [id, doc] = place.split(":");
@@ -1195,9 +1197,13 @@ $("opt-compact").onchange = () => { OPT.compact = $("opt-compact").checked; save
 // ---- search the chat
 let searchT = null;
 $("searchbtn").onclick = () => {
+  if ($("searchbox").hidden) history.pushState({place: here, searching: true}, "");
   $("searchbox").hidden = false; $("search-all-wrap").hidden = !(state && state.host); $("search-q").focus();
 };
-$("search-close").onclick = () => { $("searchbox").hidden = true; };
+$("search-close").onclick = () => {
+  $("searchbox").hidden = true;
+  if (history.state && history.state.searching) history.back();
+};
 const runSearch = async () => {
   const q = $("search-q").value.trim(), box = $("search-results");
   if (q.length < 2) { box.replaceChildren(el("p", "hint", "Type at least two letters.")); return; }
