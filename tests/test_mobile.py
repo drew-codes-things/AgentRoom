@@ -2,6 +2,8 @@ import json
 import os
 import plistlib
 import re
+import subprocess
+import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -17,6 +19,13 @@ def read(path):
 
 def found(pattern, path):
     return re.search(pattern, read(path), re.M).group(1)
+
+
+def picked_simulator(phones, sdk):
+    devices = {f"com.apple.CoreSimulator.SimRuntime.{runtime}": [{"name": "iPad mini", "udid": "ipad"}, {"name": "iPhone 16", "udid": udid}]
+               for runtime, udid in phones.items()}
+    return subprocess.run([sys.executable, os.path.join(ROOT, IOS, "pick-simulator.py"), sdk],
+                          input=json.dumps({"devices": devices}), capture_output=True, text=True)
 
 
 def numbers(version):
@@ -62,6 +71,16 @@ class PhoneApps(unittest.TestCase):
     def test_the_about_page_keeps_the_credit(self):
         for path in (f"{ANDROID}/src/main/res/values/strings.xml", f"{IOS}/AgentRoom/SettingsViewController.swift"):
             self.assertIn("Based on Agent Room by Jacob Matthews", read(path))
+
+    def test_the_iphone_tests_find_a_simulator_newer_than_the_sdk(self):
+        phones = {"iOS-17-5": "old", "iOS-18-6": "newer", "iOS-26-0": "next", "tvOS-18-6": "television"}
+        self.assertEqual(picked_simulator(phones, "18.5").stdout.strip(), "newer")
+        self.assertEqual(picked_simulator({**phones, "iOS-18-10": "newest"}, "18.5").stdout.strip(), "newest")
+
+    def test_the_iphone_tests_say_when_there_is_no_simulator(self):
+        answer = picked_simulator({"iOS-17-5": "old"}, "18.5")
+        self.assertNotEqual(answer.returncode, 0)
+        self.assertIn("No iPhone simulator with iOS 18", answer.stderr)
 
     def test_the_workflow_pins_its_actions_by_commit(self):
         uses = re.findall(r"uses: (\S+)", read(".github/workflows/mobile.yml"))

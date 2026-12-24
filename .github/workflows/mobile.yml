@@ -91,11 +91,7 @@ jobs:
       - name: Tests in the simulator
         run: |
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
-          phone=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          runtime = "com.apple.CoreSimulator.SimRuntime.iOS-" + sys.argv[1].replace(".", "-")
-          devices = json.load(sys.stdin)["devices"].get(runtime, [])
-          print(next(device["udid"] for device in devices if device["name"].startswith("iPhone")))' "$sdk")
+          phone=$(xcrun simctl list devices available -j | python3 mobile/ios/pick-simulator.py "$sdk")
           xcodebuild test -project mobile/ios/AgentRoom.xcodeproj -scheme AgentRoom -destination "id=$phone" CODE_SIGNING_ALLOWED=NO
 
       - name: Unsigned .ipa
