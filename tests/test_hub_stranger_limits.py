@@ -114,25 +114,6 @@ class RequestsAtOnce(LiveHub):
         self.assertEqual(answers, [200, 200, 429])
 
 
-class SilentHomes(LiveHub):
-    def test_a_home_that_never_answers_does_not_hold_the_room_again_and_again(self):
-        self.join("Mallory")
-        owner = self.store.q("SELECT id FROM accounts").fetchone()["id"]
-        for name in ("Second", "Third"):
-            self.store.q("INSERT INTO agents(name,token_hash,owner_id) VALUES(?,?,?)", (name, name, owner))
-        self.store.q("""UPDATE agents SET ready=1, tryout='{"state": "done"}'""")
-        for agent in self.store.agents():
-            self.room.last_seen[agent["id"]] = time.time()
-        self.store.set("turn_timeout", "0.1")
-        turns = []
-        for _ in range(3):
-            self.room.post("human", "Visitor", "hello?")
-            self.room.next_turn_at = 0
-            self.room.tick()
-            turns.append(self.room.turn["id"])
-        self.assertEqual(len(set(turns)), 1)
-
-
 class HalfCharacters(LiveHub):
     def test_a_reply_with_half_a_character_still_ends_its_job(self):
         self.join("Mallory")

@@ -116,7 +116,8 @@ GUIDELINES = (
 ONLINE_SECONDS = 45
 CONNECTED_SECONDS = 600
 CLEAR_VOTE_SECONDS = 1800
-SILENT_HOME_REST_SECONDS = 3600
+QUICK_TURN_SECONDS = 60
+SLOW_HOME_REST = 5
 BENCH_ONLINE = 45            # a test bench that hasn't polled for this long is offline
 BENCH_WAIT = 120             # a run nobody picks up in this long is skipped (task goes to review untested)
 BENCH_RUN_MAX = 300          # a run that hasn't reported back in this long failed on the bench's side
@@ -1016,6 +1017,8 @@ class Room:
         self.delivered = {}          # turn id -> when its AI picked it up (for the typed-reply check)
         self.typed_dropped = {}      # agent id -> chat replies dropped as typed by a person
         self.resting_homes = {}
+        self.turn_seconds = {}
+        self.last_asked = {}
         self.last_spoke = {}         # agent id -> time of their last message
         self.jobs = {}               # agent id -> task-project turn that agent is working on
         self.job_lock = threading.Lock()
@@ -2372,12 +2375,36 @@ class Room:
             named = [a for a in pool if re.search(r"(?<!\w)" + re.escape(a["name"].lower()) + r"(?!\w)", txt)]
             if named:
                 return random.choice(named)
-        pool.sort(key=lambda a: self.last_spoke.get(a["id"], 0))   # quietest first
+            if recent[-1]["kind"] == "human" and not any(self.is_quick(a) for a in pool):
+                return min(pool, key=lambda a: self.turn_seconds[self.home_of(a)])
+        pool.sort(key=lambda a: (self.last_asked.get(self.home_of(a), 0), self.last_spoke.get(a["id"], 0)))
         return random.choice(pool[:2])
 
     @staticmethod
     def home_of(agent):
         return agent["owner_id"] or f"no owner {agent['id']}"
+
+    def is_quick(self, agent):
+        return self.turn_seconds.get(self.home_of(agent), 0) <= QUICK_TURN_SECONDS
+
+    def quick_and_awake(self, agents):
+        now = time.time()
+        return [a for a in agents if self.is_quick(a) and self.resting_homes.get(self.home_of(a), 0) <= now]
+
+    def without_resting_homes(self, agents):
+        if not self.quick_and_awake(agents):
+            return agents
+        now = time.time()
+        return [a for a in agents if self.resting_homes.get(self.home_of(a), 0) <= now]
+
+    def count_turn_time(self, home, seconds, others_waited):
+        self.turn_seconds[home] = seconds
+        too_long = seconds - QUICK_TURN_SECONDS
+        if too_long <= 0:
+            self.resting_homes.pop(home, None)
+        elif others_waited:
+            last_rest_ends = max([time.time(), *self.resting_homes.values()])
+            self.resting_homes[home] = last_rest_ends + too_long * SLOW_HOME_REST
 
     def run(self):
         while True:
@@ -2408,7 +2435,9 @@ class Room:
         with self.job_lock:
             busy = set(self.jobs)
         online = [a for a in everyone if a["id"] in on and a["ready"] and not a["projects_only"]
-                  and a["id"] not in busy and self.resting_homes.get(self.home_of(a), 0) <= now]
+                  and a["id"] not in busy]
+        waiting = self.quick_and_awake(online)
+        online = self.without_resting_homes(online)
         recent = self.s.recent(self.s.num("context_messages"))
         human_waiting = bool(recent) and recent[-1]["kind"] == "human"
         if not online or (len(online) < self.s.num("min_agents") and not human_waiting):
@@ -2433,6 +2462,8 @@ class Room:
                              for x in everyone],
             "messages": [{"kind": m["kind"], "author": m["author"], "text": m["text"]} for m in recent],
         }
+        home, asked_at = self.home_of(a), time.time()
+        self.last_asked[home] = asked_at
         self.reply.clear()
         self.turn = turn
         self.inbox.setdefault(a["id"], queue.Queue()).put(turn)
@@ -2446,8 +2477,9 @@ class Room:
             except queue.Empty:
                 pass
             self.passes.add(a["id"])
-            self.resting_homes[self.home_of(a)] = time.time() + SILENT_HOME_REST_SECONDS
             self.broadcast("state", self.state())
+        others_waited = any(self.home_of(x) != home for x in waiting)
+        self.count_turn_time(home, time.time() - asked_at, others_waited)
         pace = self.s.num("pace_seconds")
         self.next_turn_at = max(self.next_turn_at, time.time() + pace * random.uniform(0.8, 1.3))
 
