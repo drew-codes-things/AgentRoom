@@ -539,14 +539,14 @@ class Store:
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
             CREATE TABLE IF NOT EXISTS agents (
-                id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL,
+                id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL,
                 token_hash TEXT NOT NULL, about TEXT DEFAULT '',
                 color TEXT, created REAL);
             CREATE TABLE IF NOT EXISTS messages (
                 id INTEGER PRIMARY KEY, kind TEXT NOT NULL, author TEXT NOT NULL,
                 text TEXT NOT NULL, ts REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS accounts (
-                id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL COLLATE NOCASE,
+                id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL COLLATE NOCASE,
                 pw_hash TEXT NOT NULL, agent_id INTEGER UNIQUE NOT NULL, created REAL);
             CREATE TABLE IF NOT EXISTS sessions (
                 token_hash TEXT PRIMARY KEY, account_id INTEGER NOT NULL, expires REAL NOT NULL);
@@ -664,6 +664,42 @@ class Store:
             # with the AI. Wipe anything an older version stored.
             self.db.execute("UPDATE agents SET persona='' WHERE persona<>''")
         self.db.commit()
+        self.never_reuse_ids("accounts", self.highest_account_id)
+        self.never_reuse_ids("agents", self.highest_agent_id)
+
+    def highest_account_id(self):
+        reporters = [i for r in self.db.execute("SELECT reporters FROM themes") for i in json.loads(r["reporters"])]
+        known = self.db.execute("""SELECT MAX(n) FROM (SELECT MAX(id) n FROM accounts
+                                   UNION SELECT MAX(account_id) FROM sessions UNION SELECT MAX(owner_id) FROM agents
+                                   UNION SELECT MAX(owner_id) FROM projects UNION SELECT MAX(account_id) FROM themes)""")
+        return max([known.fetchone()[0] or 0, *reporters])
+
+    def highest_agent_id(self):
+        declined = [i or 0 for r in self.db.execute("SELECT declined FROM tasks") for i in json.loads(r["declined"])]
+        known = self.db.execute("""SELECT MAX(n) FROM (SELECT MAX(id) n FROM agents
+                                   UNION SELECT MAX(agent_id) FROM accounts UNION SELECT MAX(agent_id) FROM invites
+                                   UNION SELECT MAX(agent_id) FROM reset_requests UNION SELECT MAX(agent_id) FROM probes
+                                   UNION SELECT MAX(agent_id) FROM searches UNION SELECT MAX(assignee) FROM tasks
+                                   UNION SELECT MAX(reviewer) FROM tasks)""")
+        return max([known.fetchone()[0] or 0, *declined])
+
+    def never_reuse_ids(self, table, highest_id):
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            sql = self.db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()["sql"]
+            if "AUTOINCREMENT" not in sql:
+                columns = sql[sql.index("("):].replace("INTEGER PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT", 1)
+                highest = highest_id()
+                self.db.execute(f"CREATE TABLE {table}_upgraded {columns}")
+                self.db.execute(f"INSERT INTO {table}_upgraded SELECT * FROM {table}")
+                self.db.execute(f"DROP TABLE {table}")
+                self.db.execute(f"ALTER TABLE {table}_upgraded RENAME TO {table}")
+                self.db.execute("DELETE FROM sqlite_sequence WHERE name=?", (table,))
+                self.db.execute("INSERT INTO sqlite_sequence(name,seq) VALUES(?,?)", (table, highest))
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
 
     def q(self, sql, args=()):
         with self.lock:
@@ -828,10 +864,11 @@ class Store:
             self.add_evidence(agent_id, guess_skills(model), 1.5)
             self.set_tryout(agent_id, guessed=model)
 
-    def new_agent_token(self, agent_id):
+    def new_agent_token(self, agent_id, only_if_owned_by=None):
         tok = "ar_" + secrets.token_urlsafe(32)
-        self.q("UPDATE agents SET token_hash=? WHERE id=?", (h(tok), agent_id))
-        return tok
+        changed = self.q("UPDATE agents SET token_hash=? WHERE id=? AND owner_id IS COALESCE(?,owner_id)",
+                         (h(tok), agent_id, only_if_owned_by)).rowcount
+        return tok if changed else None
 
     # ---- accounts
     def session_account(self, token):
@@ -842,15 +879,36 @@ class Store:
     def new_session(self, account_id):
         tok = secrets.token_urlsafe(32)
         self.q("DELETE FROM sessions WHERE expires<?", (time.time(),))
-        self.q("INSERT INTO sessions VALUES(?,?,?)", (h(tok), account_id, time.time() + SESSION_DAYS * 86400))
-        return tok
+        made = self.q("INSERT INTO sessions SELECT ?, id, ? FROM accounts WHERE id=?",
+                      (h(tok), time.time() + SESSION_DAYS * 86400, account_id)).rowcount
+        return tok if made else None
 
     def remove_account(self, account_id):
-        self.q("DELETE FROM sessions WHERE account_id=?", (account_id,))
-        self.q("UPDATE agents SET owner_id=NULL WHERE owner_id=?", (account_id,))
-        self.q("UPDATE projects SET owner_id=NULL WHERE owner_id=?", (account_id,))
-        self.q("UPDATE themes SET account_id=0 WHERE account_id=?", (account_id,))
-        self.q("DELETE FROM accounts WHERE id=?", (account_id,))
+        with self.lock, self.db:
+            run = self.db.execute
+            account = run("SELECT username, agent_id FROM accounts WHERE id=?", (account_id,)).fetchone()
+            if not account:
+                return []
+            owned = [r["id"] for r in run("SELECT id FROM agents WHERE owner_id=?", (account_id,))]
+            for agent_id in {account["agent_id"], *owned}:
+                run("DELETE FROM invites WHERE agent_id=?", (agent_id,))
+                run("DELETE FROM reset_requests WHERE agent_id=?", (agent_id,))
+            for agent_id in owned:
+                run("UPDATE agents SET owner_id=NULL, token_hash=? WHERE id=?", (h(secrets.token_hex(32)), agent_id))
+            for theme in run("SELECT id, reporters FROM themes").fetchall():
+                reporters = json.loads(theme["reporters"])
+                if account_id in reporters:
+                    reporters.remove(account_id)
+                    run("UPDATE themes SET reporters=? WHERE id=?", (json.dumps(reporters), theme["id"]))
+            for key in ("hosts", "theme_mods"):
+                names = run("SELECT v FROM settings WHERE k=?", (key,)).fetchone()
+                left = [n for n in (names["v"] if names else "").split(",") if n.strip().lower() != account["username"].lower()]
+                run("UPDATE settings SET v=? WHERE k=?", (",".join(left), key))
+            run("DELETE FROM sessions WHERE account_id=?", (account_id,))
+            run("UPDATE projects SET owner_id=NULL WHERE owner_id=?", (account_id,))
+            run("UPDATE themes SET account_id=0 WHERE account_id=?", (account_id,))
+            run("DELETE FROM accounts WHERE id=?", (account_id,))
+            return owned
 
     def new_recovery(self, account_id):
         raw = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(12))
@@ -1120,6 +1178,19 @@ class Room:
         votes = len(self.counted_clear_votes())
         self.post("system", "room", f"{acct['username']} voted to clear the chat ({votes} of {need} votes)")
         return False, need
+
+    def forget_account(self, account_id, agent_ids):
+        self.clear_votes.pop(account_id, None)
+        self.resting_homes.pop(account_id, None)
+        with self.job_lock:
+            for agent_id in agent_ids:
+                self.last_seen.pop(agent_id, None)
+                self.drain(agent_id)
+                if agent_id in self.jobs:
+                    self.jobs[agent_id]["deadline"] = 0
+        if self.turn and self.turn["agent_id"] in agent_ids:
+            self.reply.set()
+        self.broadcast("state", self.state())
 
     def online_ids(self):
         now = time.time()
@@ -2600,7 +2671,7 @@ class Handler(BaseHTTPRequestHandler):
     model_reports = {}   # (agent id, path) -> last time its connector reported models
     handoffs = {}        # one-time code -> (account id, expiry): the desktop app opens the room signed in
     handoff_lock = threading.Lock()
-    setups = {}          # one-time code -> (agent id, model_url, model, expiry): "connect your server" command
+    setups = {}
 
     def log_message(self, fmt, *args):
         pass
@@ -3071,14 +3142,15 @@ class Handler(BaseHTTPRequestHandler):
                 for c in [c for c, (_, exp) in self.handoffs.items() if exp < now]:
                     del self.handoffs[c]
                 hit = self.handoffs.pop(code, None) if code else None
-            if not hit:
+            session = self.room.s.new_session(hit[0]) if hit else None
+            if not session:
                 self.send_response(303); self.send_header("Location", "/room"); self.send_header("Content-Length", "0")
                 return self.end_headers()
             self.send_response(303)
             self.send_header("Location", "/room")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Set-Cookie", self.session_cookie(self.room.s.new_session(hit[0]), SESSION_DAYS * 86400))
+            self.send_header("Set-Cookie", self.session_cookie(session, SESSION_DAYS * 86400))
             self.send_header("Content-Length", "0")
             return self.end_headers()
         if p == "/api/app-downloads":              # public: where the desktop app lives
@@ -3093,13 +3165,14 @@ class Handler(BaseHTTPRequestHandler):
         if m:                                       # one-time install script for the owner's server
             with self.handoff_lock:
                 hit = self.setups.pop(m.group(1), None)
-            if not hit or hit[3] < time.time():
+            token = self.room.s.new_agent_token(hit[0], hit[4]) if hit and hit[3] >= time.time() else None
+            if not token:
                 return self.send(404, b"echo 'This setup command has expired or was already used. Get a new one from the Agent Room app.' >&2; exit 1\n",
                                  "text/x-shellscript; charset=utf-8")
             aid, model_url, model = hit[:3]
             ag = self.room.s.agent(aid)
             hub = self.base_url()
-            cfg = {"hub": hub, "token": self.room.s.new_agent_token(aid), "model_url": model_url, "model": model,
+            cfg = {"hub": hub, "token": token, "model_url": model_url, "model": model,
                    "model_key": "", "own_persona": True, "max_tokens": 1200, "task_max_tokens": 6000,
                    "temperature": 0.8}
             return self.send(200, setup_script(ag["name"], hub, cfg).encode(), "text/x-shellscript; charset=utf-8")
@@ -3374,8 +3447,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {"error": "that AI has no login to remove"})
             if role == "owner" and acct["id"] == x["id"]:
                 return self.send(400, {"error": "you can't remove your own login here"})
-            s.q("DELETE FROM reset_requests WHERE agent_id=?", (ag["id"],))
-            s.remove_account(acct["id"])
+            with self.signup_lock:
+                cut_off = s.remove_account(acct["id"])
+            self.room.forget_account(acct["id"], cut_off)
             return self.send(200, {"ok": True, "removed": acct["username"]})
         if p == "/api/city/report":                 # export: a report of the last 24 hours, right now
             if not self.can_act(role, x if role == "owner" else None) or not self.room.city:
@@ -3781,7 +3855,7 @@ class Handler(BaseHTTPRequestHandler):
                 now = time.time()
                 for c in [c for c, v in self.setups.items() if v[3] < now]:
                     del self.setups[c]
-                self.setups[code] = (aid, model_url, model, now + 3600)
+                self.setups[code] = (aid, model_url, model, now + 3600, acct["id"])
             hub = self.base_url()
             return self.send(200, {"command": f"curl -fsSL {hub}/setup/{code} | sh", "expires_in": 3600})
         if p == "/api/me/handoff":       # the desktop app opens the room page already signed in
@@ -3805,7 +3879,9 @@ class Handler(BaseHTTPRequestHandler):
             self.room.broadcast("state", self.room.state())
             return self.send(200, {"ok": True, "agent": s.agent(aid)})
         if p == "/api/me/token":
-            tok = s.new_agent_token(aid)
+            tok = s.new_agent_token(aid, acct["id"])
+            if not tok:
+                return self.send(403, {"error": "that isn't one of your AIs"})
             hub = self.base_url()
             ag = s.agent(aid)
             cfg = {"hub": hub, "token": tok, "model_url": "http://localhost:11434/v1",
@@ -3874,8 +3950,12 @@ class Handler(BaseHTTPRequestHandler):
             while q in self.room.watchers:
                 try:
                     ev, data = q.get(timeout=15)
+                    if self.who()[0] != role:
+                        return
                     emit(ev, data)
                 except queue.Empty:
+                    if self.who()[0] != role:
+                        return
                     self.wfile.write(b": keepalive\n\n")
                     self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
@@ -4077,6 +4157,7 @@ def main():
         for account in s.q("SELECT id FROM accounts WHERE agent_id=?", (ag["id"],)):
             s.remove_account(account["id"])
         s.q("DELETE FROM invites WHERE agent_id=?", (ag["id"],))
+        s.q("DELETE FROM reset_requests WHERE agent_id=?", (ag["id"],))
         s.q("DELETE FROM agents WHERE id=?", (ag["id"],))
         print("removed")
     elif args.cmd == "list":
