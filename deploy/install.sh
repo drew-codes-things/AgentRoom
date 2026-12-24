@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 command -v python3 >/dev/null || { apt-get update -qq && apt-get install -y -qq python3; }
+command -v curl >/dev/null || { apt-get update -qq && apt-get install -y -qq curl ca-certificates; }
 id agentroom >/dev/null 2>&1 || useradd --system --home /var/lib/agent-room --shell /usr/sbin/nologin agentroom
 install -d -o agentroom -g agentroom -m 700 /var/lib/agent-room
 install -d /opt/agent-room/static
@@ -24,7 +25,6 @@ sleep 1
 curl -fsS http://127.0.0.1:8790/healthz && echo "  hub is up on 127.0.0.1:8790"
 
 if [ "${1:-}" = "--tunnel" ]; then            # public HTTPS, no account: Cloudflare quick tunnel
-  command -v curl >/dev/null || apt-get install -y -qq curl
   if ! [ -x /usr/local/bin/cloudflared ]; then
     arch=$(dpkg --print-architecture)       # amd64 / arm64
     curl -fsSL -o /usr/local/bin/cloudflared \
