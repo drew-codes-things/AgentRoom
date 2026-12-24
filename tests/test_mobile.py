@@ -59,6 +59,10 @@ class PhoneApps(unittest.TestCase):
         self.assertGreater(len(files), 5)
         self.assertEqual([name for name in files if f"/* {name} in Sources */ = " not in project], [])
 
+    def test_the_iphone_app_starts_where_the_newer_web_library_is_missing(self):
+        self.assertRegex(read(f"{IOS}/Config.xcconfig"), r"(?m)^OTHER_LDFLAGS = .*-weak-lswiftWebKit$")
+        self.assertIn("grep swiftWebKit | grep -v weak", read(f"{IOS}/build-ipa.sh"))
+
     def test_the_about_page_keeps_the_credit(self):
         for path in (f"{ANDROID}/src/main/res/values/strings.xml", f"{IOS}/AgentRoom/SettingsViewController.swift"):
             self.assertIn("Based on Agent Room by Jacob Matthews", read(path))

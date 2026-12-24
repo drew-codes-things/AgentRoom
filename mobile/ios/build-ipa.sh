@@ -25,7 +25,13 @@ xcodebuild archive \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY=""
 
-cp -R "$archive/Products/Applications/AgentRoom.app" "$build/Payload/"
+app="$archive/Products/Applications/AgentRoom.app"
+if otool -L "$app/AgentRoom" | grep swiftWebKit | grep -v weak; then
+  echo "The app would not start on an iPhone without that library." >&2
+  exit 1
+fi
+
+cp -R "$app" "$build/Payload/"
 (cd "$build" && zip -qry "$ipa" Payload)
 rm -rf "$build/Payload"
 echo "$ipa"
