@@ -92,6 +92,7 @@ jobs:
         run: |
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
           phone=$(xcrun simctl list devices available -j | python3 mobile/ios/pick-simulator.py "$sdk")
+          xcrun simctl bootstatus "$phone" -b
           xcodebuild test -project mobile/ios/AgentRoom.xcodeproj -scheme AgentRoom -destination "id=$phone" CODE_SIGNING_ALLOWED=NO
 
       - name: Unsigned .ipa

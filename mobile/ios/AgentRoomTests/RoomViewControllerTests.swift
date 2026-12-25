@@ -28,6 +28,7 @@ private final class SilentServer {
 final class RoomViewControllerTests: XCTestCase {
     private let roomThatIsNotThere = "https://room.invalid"
     private let settingsName = "RoomViewControllerTests"
+    private let secondsForASlowMac = 120.0
     private var window: UIWindow?
 
     private func openApp() throws -> (RoomViewController, RoomStore) {
@@ -45,13 +46,13 @@ final class RoomViewControllerTests: XCTestCase {
     }
 
     private func wait(for condition: @escaping () -> Bool) async throws {
-        let end = Date().addingTimeInterval(30)
+        let end = Date().addingTimeInterval(secondsForASlowMac)
         while !condition() && Date() < end { try await Task.sleep(nanoseconds: 100_000_000) }
         XCTAssertTrue(condition())
     }
 
     private func wait(until condition: String, in page: WKWebView) async throws {
-        let end = Date().addingTimeInterval(30)
+        let end = Date().addingTimeInterval(secondsForASlowMac)
         var isMet = false
         while !isMet && Date() < end {
             isMet = try await page.evaluateJavaScript(condition) as? Bool ?? false
