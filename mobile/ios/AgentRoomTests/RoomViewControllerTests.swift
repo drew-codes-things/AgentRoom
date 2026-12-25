@@ -57,7 +57,8 @@ final class RoomViewControllerTests: XCTestCase {
             isMet = try await page.evaluateJavaScript(condition) as? Bool ?? false
             try await Task.sleep(nanoseconds: 100_000_000)
         }
-        XCTAssertTrue(isMet, condition)
+        let sizes = try await page.evaluateJavaScript("innerHeight + \" high, field ends at \" + document.activeElement.getBoundingClientRect().bottom")
+        XCTAssertTrue(isMet, "\(condition): \(sizes ?? "")")
     }
 
     func testTheFirstLoadSaysThatItIsConnecting() throws {
@@ -138,6 +139,7 @@ final class RoomViewControllerTests: XCTestCase {
         screen.page.loadSimulatedRequest(
             URLRequest(url: address), responseHTML: "<meta name=viewport content=\"width=device-width\">" + form)
         try await wait { screen.trouble == nil && screen.troubleView.isHidden }
+        screen.page.autoresizingMask = []
         try await wait(until: "innerHeight > 500", in: screen.page)
         _ = try await screen.page.evaluateJavaScript("document.querySelector(\"input\").focus(); 1")
         screen.page.frame.size.height = 300
