@@ -1103,9 +1103,13 @@ class Store:
         hosts = self.host_ids()
 
         def place(project):
-            return not self.is_of_a_host(project, hosts), started[project["owner_id"]], project["id"]
+            return not self.is_of_a_host(project, hosts), started.get(project["owner_id"], 0), project["id"]
         queued = self.q("SELECT id, owner_id, created_by FROM projects WHERE status='queued'").fetchall()
         return [project["id"] for project in sorted(queued, key=place)]
+
+    def projects_ahead_of(self, pid):
+        waiting = self.queued_projects()
+        return waiting.index(pid) + bool(self.active_project()) if pid in waiting else 0
 
     def start_next_project(self):
         queued = self.queued_projects()
@@ -4055,7 +4059,7 @@ class Handler(BaseHTTPRequestHandler):
                 if city_run and not room.city.report(city_run):
                     return self.send(400, {"error": "there's no city run with that number"})
             pid = s.add_project(title, brief, who, rounds, city_run, acct["id"] if acct else None)
-            ahead = s.queued_projects().index(pid) + bool(s.active_project())
+            ahead = s.projects_ahead_of(pid)
             if ahead:
                 room.post("system", "room", f"{who} queued a project: {title} ({ahead} ahead of it)")
             room.project_event()
