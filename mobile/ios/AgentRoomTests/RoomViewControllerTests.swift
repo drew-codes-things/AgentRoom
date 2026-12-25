@@ -36,7 +36,8 @@ final class RoomViewControllerTests: XCTestCase {
         let store = RoomStore(saved: saved, key: settingsName)
         store.room = roomThatIsNotThere
         let screen = RoomViewController(store: store)
-        let window = UIWindow(frame: UIScreen.main.bounds)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
         window.rootViewController = screen
         window.makeKeyAndVisible()
         self.window = window
@@ -47,6 +48,16 @@ final class RoomViewControllerTests: XCTestCase {
         let end = Date().addingTimeInterval(30)
         while !condition() && Date() < end { try await Task.sleep(nanoseconds: 100_000_000) }
         XCTAssertTrue(condition())
+    }
+
+    private func wait(until condition: String, in page: WKWebView) async throws {
+        let end = Date().addingTimeInterval(30)
+        var isMet = false
+        while !isMet && Date() < end {
+            isMet = try await page.evaluateJavaScript(condition) as? Bool ?? false
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTAssertTrue(isMet, condition)
     }
 
     func testTheFirstLoadSaysThatItIsConnecting() throws {
@@ -117,6 +128,21 @@ final class RoomViewControllerTests: XCTestCase {
         XCTAssertFalse(screen.troubleView.isHidden)
         server.hangUp()
         try await wait { screen.troubleView.isHidden }
+    }
+
+    func testTheFocusedFieldStaysInViewWhenTheKeyboardTakesSpace() async throws {
+        let (screen, _) = try openApp()
+        try await wait { screen.trouble == .unreachable }
+        let address = try XCTUnwrap(URL(string: startPage(of: roomThatIsNotThere)))
+        let form = "<div style=\"position:fixed;inset:0;overflow:auto\"><input style=\"display:block;margin:400px 0\"></div>"
+        screen.page.loadSimulatedRequest(
+            URLRequest(url: address), responseHTML: "<meta name=viewport content=\"width=device-width\">" + form)
+        try await wait { screen.trouble == nil && screen.troubleView.isHidden }
+        try await wait(until: "innerHeight > 500", in: screen.page)
+        _ = try await screen.page.evaluateJavaScript("document.querySelector(\"input\").focus(); 1")
+        screen.page.frame.size.height = 300
+        try await wait(until: "innerHeight === 300", in: screen.page)
+        try await wait(until: "document.activeElement.getBoundingClientRect().bottom <= innerHeight + 1", in: screen.page)
     }
 
     func testTheRoomSurvivesARestartAndABrokenSettingFallsBack() throws {

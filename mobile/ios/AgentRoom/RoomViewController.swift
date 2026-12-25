@@ -8,6 +8,18 @@ if (document.readyState === "loading") {
     await new Promise(done => document.addEventListener("DOMContentLoaded", done, { once: true }));
 }
 """
+private let keepFocusedFieldInView = """
+const millisecondsUntilTheSizeHasSettled = 300;
+let pending;
+const showFocusedField = () => {
+    const field = document.activeElement;
+    if (field?.matches("input, textarea")) field.scrollIntoView({ block: "nearest" });
+};
+addEventListener("resize", () => {
+    clearTimeout(pending);
+    pending = setTimeout(showFocusedField, millisecondsUntilTheSizeHasSettled);
+});
+"""
 
 final class RoomViewController: UIViewController {
     private let store: RoomStore
@@ -90,9 +102,7 @@ final class RoomViewController: UIViewController {
         let settings = WKWebViewConfiguration()
         settings.websiteDataStore = .default()
         settings.allowsInlineMediaPlayback = true
-        settings.userContentController.addUserScript(
-            WKUserScript(source: textSizeScript(), injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: .defaultClient)
-        )
+        addScripts(to: settings.userContentController)
         let page = WKWebView(frame: .zero, configuration: settings)
         page.allowsBackForwardNavigationGestures = true
         page.allowsLinkPreview = false
@@ -103,17 +113,22 @@ final class RoomViewController: UIViewController {
         return page
     }
 
+    private static func addScripts(to scripts: WKUserContentController) {
+        for source in [textSizeScript(), keepFocusedFieldInView] {
+            scripts.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: .defaultClient))
+        }
+    }
+
     private static func textSizeScript() -> String {
         let percent = min(max(UIFontMetrics(forTextStyle: .body).scaledValue(for: 100), 80), 200)
         return "document.documentElement.style.webkitTextSizeAdjust = \"\(Int(percent))%\";"
     }
 
     @objc private func useTextSize() {
-        let script = Self.textSizeScript()
         let scripts = page.configuration.userContentController
         scripts.removeAllUserScripts()
-        scripts.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: .defaultClient))
-        page.evaluateJavaScript(script, in: nil, in: .defaultClient, completionHandler: nil)
+        Self.addScripts(to: scripts)
+        page.evaluateJavaScript(Self.textSizeScript(), in: nil, in: .defaultClient, completionHandler: nil)
     }
 
     private func showPage() {
