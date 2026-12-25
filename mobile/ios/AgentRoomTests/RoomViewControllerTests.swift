@@ -132,10 +132,20 @@ final class RoomViewControllerTests: XCTestCase {
     }
 
     func testTheFocusedFieldStaysInViewWhenTheKeyboardTakesSpace() async throws {
+        try await showFieldInShrinkingPage(style: "position:fixed;inset:0;overflow:auto", script: "")
+    }
+
+    func testTheFocusedFieldStaysInViewWhenThePartsShrinkAfterThePage() async throws {
+        try await showFieldInShrinkingPage(
+            style: "position:fixed;top:0;left:0;right:0;height:700px;overflow:auto",
+            script: "addEventListener('resize', () => setTimeout(() => { document.querySelector('div').style.height = '300px'; }, 1500))")
+    }
+
+    private func showFieldInShrinkingPage(style: String, script: String) async throws {
         let (screen, _) = try openApp()
         try await wait { screen.trouble == .unreachable }
         let address = try XCTUnwrap(URL(string: startPage(of: roomThatIsNotThere)))
-        let form = "<div style=\"position:fixed;inset:0;overflow:auto\"><input style=\"display:block;margin:400px 0\"></div>"
+        let form = "<div style=\"\(style)\"><input style=\"display:block;margin:400px 0\"></div><script>\(script)</script>"
         screen.page.loadSimulatedRequest(
             URLRequest(url: address), responseHTML: "<meta name=viewport content=\"width=device-width\">" + form)
         try await wait { screen.trouble == nil && screen.troubleView.isHidden }

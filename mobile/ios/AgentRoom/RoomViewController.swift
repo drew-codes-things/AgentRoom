@@ -9,16 +9,17 @@ if (document.readyState === "loading") {
 }
 """
 private let keepFocusedFieldInView = """
-const millisecondsUntilTheSizeHasSettled = 300;
-let pending;
 const showFocusedField = () => {
     const field = document.activeElement;
     if (field?.matches("input, textarea")) field.scrollIntoView({ block: "nearest" });
 };
+const sizes = new ResizeObserver(showFocusedField);
+const stopWatching = () => sizes.disconnect();
 addEventListener("resize", () => {
-    clearTimeout(pending);
-    pending = setTimeout(showFocusedField, millisecondsUntilTheSizeHasSettled);
+    stopWatching();
+    for (let part = document.activeElement; part; part = part.parentElement) sizes.observe(part);
 });
+addEventListener("touchstart", stopWatching, { passive: true, capture: true });
 """
 
 final class RoomViewController: UIViewController {
