@@ -153,7 +153,7 @@ final class RoomViewController: UIViewController {
     }
 
     private func retry() {
-        load(wantedPage)
+        startOver(at: wantedPage)
     }
 
     private func reload() {
@@ -248,7 +248,7 @@ extension RoomViewController: WKNavigationDelegate {
         case .outside:
             openOutside(url)
         case .refused:
-            if !hasShownPage { show(.moved) }
+            if !hasShownPage && navigationAction.navigationType != .linkActivated { show(.moved) }
         }
         return .cancel
     }

@@ -64,6 +64,20 @@ final class RoomViewControllerTests: XCTestCase {
         XCTAssertEqual(screen.troubleView.title.text, "Can't reach the room")
     }
 
+    func testTryAgainAnswersAlsoAfterAnInviteWasOpened() async throws {
+        let (screen, _) = try openApp()
+        try await wait { screen.trouble == .unreachable }
+        let invite = roomThatIsNotThere + "/room#invite=abc"
+        screen.page.loadSimulatedRequest(URLRequest(url: try XCTUnwrap(URL(string: invite))), responseHTML: "<p>The room</p>")
+        try await wait { screen.trouble == nil && screen.troubleView.isHidden }
+        _ = try await screen.page.evaluateJavaScript("history.replaceState(null, '', '/room'); location.reload(); 1")
+        try await wait { screen.trouble == .unreachable }
+        screen.troubleView.retry.sendActions(for: .primaryActionTriggered)
+        try await wait { screen.trouble == nil }
+        try await wait { screen.trouble == .unreachable }
+        XCTAssertTrue(screen.troubleView.retry.isEnabled)
+    }
+
     func testPagesGetNoWayIntoTheApp() async throws {
         let (screen, _) = try openApp()
         let kind = try await screen.page.evaluateJavaScript("typeof window.webkit") as? String
