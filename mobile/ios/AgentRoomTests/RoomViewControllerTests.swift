@@ -1,6 +1,28 @@
+import Network
 import WebKit
 import XCTest
 @testable import AgentRoom
+
+private final class SilentServer {
+    private let listener: NWListener
+    private var callers: [NWConnection] = []
+    var port: UInt16? { listener.port?.rawValue }
+    var hasCaller: Bool { !callers.isEmpty }
+
+    init() throws {
+        listener = try NWListener(using: .tcp)
+        listener.newConnectionHandler = { [weak self] caller in
+            self?.callers.append(caller)
+            caller.start(queue: .main)
+        }
+        listener.start(queue: .main)
+    }
+
+    func hangUp() {
+        listener.cancel()
+        callers.forEach { $0.cancel() }
+    }
+}
 
 @MainActor
 final class RoomViewControllerTests: XCTestCase {
@@ -64,6 +86,23 @@ final class RoomViewControllerTests: XCTestCase {
         try await wait { screen.trouble == nil && screen.troubleView.isHidden }
         screen.open(try XCTUnwrap(readLink(roomThatIsNotThere + "/room#invite=abc")))
         try await wait { screen.trouble == .unreachable }
+    }
+
+    func testAPageThatWaitsForItsStylesheetIsNotShownEmpty() async throws {
+        let (screen, _) = try openApp()
+        try await wait { screen.trouble == .unreachable }
+        let server = try SilentServer()
+        try await wait { (server.port ?? 0) != 0 }
+        let stylesheet = "https://127.0.0.1:\(try XCTUnwrap(server.port))/fonts.css"
+        let address = try XCTUnwrap(URL(string: startPage(of: roomThatIsNotThere)))
+        screen.page.loadSimulatedRequest(
+            URLRequest(url: address),
+            responseHTML: "<link rel=stylesheet href=\"\(stylesheet)\"><script>document.title = \"Room\"</script><p>The room</p>")
+        try await wait { screen.trouble == nil && server.hasCaller }
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertFalse(screen.troubleView.isHidden)
+        server.hangUp()
+        try await wait { screen.troubleView.isHidden }
     }
 
     func testTheRoomSurvivesARestartAndABrokenSettingFallsBack() throws {

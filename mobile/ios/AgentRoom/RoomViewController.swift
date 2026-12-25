@@ -3,6 +3,11 @@ import WebKit
 
 let desktopAppPage = "https://github.com/drew-codes-things/AgentRoom#the-desktop-app"
 let originalProjectPage = "https://github.com/skep13/agent-room"
+private let waitUntilPageCanBeDrawn = """
+if (document.readyState === "loading") {
+    await new Promise(done => document.addEventListener("DOMContentLoaded", done, { once: true }));
+}
+"""
 
 final class RoomViewController: UIViewController {
     private let store: RoomStore
@@ -273,12 +278,21 @@ extension RoomViewController: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         trouble = nil
-        troubleView.isHidden = true
-        pageHolder.isHidden = false
+        webView.callAsyncJavaScript(waitUntilPageCanBeDrawn, in: nil, in: .defaultClient) { [weak self] result in
+            guard case .success = result, let self, webView === self.page else { return }
+            self.uncoverPage()
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         hasShownPage = true
+        uncoverPage()
+    }
+
+    private func uncoverPage() {
+        guard trouble == nil else { return }
+        troubleView.isHidden = true
+        pageHolder.isHidden = false
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
