@@ -296,6 +296,13 @@ def need_space(folder, size):
         raise Trouble(f"the disk is too full ({free // MB} MB free)")
 
 
+def write_safely(path, text):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+
+
 class Record:
     def __init__(self):
         self.path = os.path.join(CODE, "record.json")
@@ -455,15 +462,18 @@ class Supervisor:
             has_settings = db.execute("SELECT 1 FROM sqlite_master WHERE name='settings'").fetchone()
             is_ready = has_settings and db.execute("SELECT v FROM settings WHERE k='admin_key_hash' AND v<>''").fetchone()
         db.close()
-        if is_ready:
+        place = os.path.join(STATE, FIRST_KEYS)
+        unfinished = place + ".new"
+        if is_ready and not os.path.exists(unfinished):
             return
-        made = subprocess.run([sys.executable, os.path.join(folder_of(self.record.now), "hub.py"), "init"],
+        write_safely(unfinished, "")
+        command = ["rotate-keys", "both"] if is_ready else ["init"]
+        made = subprocess.run([sys.executable, os.path.join(folder_of(self.record.now), "hub.py"), *command],
                               env={**os.environ, "AGENT_ROOM_STATE": STATE}, capture_output=True, text=True)
         if made.returncode:
             raise SystemExit(f"the new room can't be set up: {made.stderr.strip()[-500:]}")
-        place = os.path.join(STATE, FIRST_KEYS)
-        with open(place, "w", encoding="utf-8") as f:
-            f.write(made.stdout)
+        write_safely(unfinished, made.stdout)
+        os.replace(unfinished, place)
         log(f"this is a new room. Its keys are in {place}: read them, keep them safe and delete the file")
 
     def start(self):

@@ -13,6 +13,8 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import hub
 from dockerroom import ROOT, SUPERVISOR, DockerRoom, FakeGitHub, load_supervisor, on_the_real_room, packed, room_files, with_start
 
 try:
@@ -192,6 +194,21 @@ class BadDays(DockerRoom):
         self.assertEqual(stat.S_IMODE(os.stat(keys).st_mode), 0o600)
         self.assertIn("admin", words)
         self.assertNotIn(words[-1], self.log())
+
+    def test_a_kill_while_the_keys_are_made_loses_no_key(self):
+        for command, setup in (("init", "run = s.subprocess.run\ndef runs(*a, **k):\n    made = run(*a, **k)\n    os._exit(9)\ns.subprocess.run = runs"),
+                               ("rotate-keys", "replace = s.os.replace\ndef stops(a, b):\n    os._exit(9) if 'first-keys' in b else replace(a, b)\ns.os.replace = stops")):
+            with self.subTest(killed_in=command):
+                self.start(setup=setup, AGENT_ROOM_UPDATES="off")
+                self.assertEqual(self.process.wait(30), 9)
+                self.assertFalse(os.path.exists(os.path.join(self.state, "first-keys.txt")))
+        self.start(AGENT_ROOM_UPDATES="off")
+        self.until_up()
+        with open(os.path.join(self.state, "first-keys.txt")) as f:
+            keys = [line.split()[-1] for line in f.read().splitlines()]
+        known = [self.ask_database("SELECT v FROM settings WHERE k=?", f"{name}_key_hash")[0][0] for name in ("viewer", "admin")]
+        self.assertEqual([hub.h(key) for key in keys], known)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "first-keys.txt.new")))
 
     def test_an_existing_room_gets_no_new_keys(self):
         self.start()
