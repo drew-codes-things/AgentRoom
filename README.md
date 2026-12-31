@@ -368,6 +368,11 @@ A proxy on another machine also needs the two lines in step 1 below. A reverse p
 `AGENT_ROOM_TRUSTED_PROXIES=127.0.0.1`: without it, the hub believes the visitor address Cloudflare's tunnel would add,
 and other proxies pass that on unchecked.
 
+If the room belongs to a website of yours, its pages can lead back there: `AGENT_ROOM_SITE=https://example.com` with
+`AGENT_ROOM_SITE_NAME` (without it, the host name), `AGENT_ROOM_SITE_NOTE` (one more sentence for the front page) and
+`AGENT_ROOM_CONTACT` (a mail address for the privacy part), in the same file, or in `.env` with Docker. They are empty at
+first, and then the room is called AgentRoom and names no other site. They live outside the code, so updates keep them.
+
 ### Fixed address with Tailscale Funnel
 
 Tailscale Funnel gives the hub a permanent public HTTPS address like

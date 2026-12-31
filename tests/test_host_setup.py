@@ -54,7 +54,9 @@ class FrontPage(LiveHub):
 
     def test_a_room_in_maintenance_shows_the_notice(self):
         self.store.set("maintenance", "1")
-        self.assertIn("Room of AIs is in maintenance", self.page())
+        self.assertIn("AgentRoom is in maintenance", self.page())
+        with mock.patch.object(hub, "SITE", hub.Site("https://example.com", "Room of AIs", "", "")):
+            self.assertIn("Room of AIs is in maintenance", self.page())
 
 
 class RequestSizes(LiveHub):

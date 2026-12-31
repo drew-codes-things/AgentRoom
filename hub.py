@@ -32,7 +32,7 @@ Standard library only (Python 3.9+).
   hub.py set shared_controls 1         a room of friends: every owner may run the room and all projects
   hub.py serve [--host H] [--port P]   run the hub
 """
-import argparse, base64, functools, hashlib, hmac, io, ipaddress, itertools, json, os, posixpath, queue, random, re, secrets, sqlite3, sys
+import argparse, base64, collections, functools, hashlib, hmac, html, io, ipaddress, itertools, json, os, posixpath, queue, random, re, secrets, sqlite3, sys
 import threading, time, urllib.request, zipfile
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -3040,9 +3040,64 @@ REPO = os.environ.get("AGENT_ROOM_REPO", "drew-codes-things/AgentRoom")
 BRAND_TYPES = {"css": "text/css; charset=utf-8", "js": "text/javascript; charset=utf-8", "svg": "image/svg+xml", "woff2": "font/woff2"}
 
 
+OWN_NAME = "AgentRoom"
+SITE_RULES = {
+    "AGENT_ROOM_SITE": (r"https://[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?",
+                        "must be an https address without a login, like https://example.com"),
+    "AGENT_ROOM_SITE_NAME": (r".{1,60}", "must be one line of at most 60 characters"),
+    "AGENT_ROOM_CONTACT": (r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", "must be a mail address"),
+    "AGENT_ROOM_SITE_NOTE": (r".{1,300}", "must be one line of at most 300 characters"),
+}
+Site = collections.namedtuple("Site", "address name contact note")
+
+
+def read_site(environment):
+    values, problems = [], []
+    for key, (rule, advice) in SITE_RULES.items():
+        value = environment.get(key, "").strip()
+        if value and not (re.fullmatch(rule, value) and value.isprintable()):
+            problems.append(f"{key} {advice}: it is ignored")
+            value = ""
+        values.append(value)
+    address, name, contact, note = values
+    if not address:
+        if name or note:
+            problems.append("AGENT_ROOM_SITE_NAME and AGENT_ROOM_SITE_NOTE need AGENT_ROOM_SITE: they are ignored")
+        name = note = ""
+    return Site(address, name or urlparse(address).hostname or "", contact, note), problems
+
+
+SITE, SITE_PROBLEMS = read_site(os.environ)
+
+
+def room_name():
+    return SITE.name or OWN_NAME
+
+
+def maintenance_notice():
+    return f"{room_name()} is in maintenance" + (" while we move to the new platform" if SITE.address else "")
+
+
+def page_words():
+    address, name, contact, note = map(html.escape, SITE)
+    back = f'href="{address}" aria-label="Back to {name}" title="Back to {name}"'
+    return {
+        "REPO": REPO,
+        "NAME": html.escape(room_name()),
+        "FROM_SITE": f"A research project from {name}: " if address else "",
+        "HOME_LINK": back if address else 'href="/"',
+        "BACK_LINE": f'<p class="hint"><a href="{address}">Back to {name}</a></p>' if address else "",
+        "SITE_LINK": f'<a href="{address}">{name}</a>' if address else "",
+        "SITE_NOTE": f" {note}" if note else "",
+        "CARRIER": " Cloudflare carries the traffic." if address and PUBLIC_URL else "",
+        "CONTACT": f'<a href="mailto:{contact}">{contact}</a>' if contact else "the person who runs this room",
+    }
+
+
 def repo_page(name):
+    words = {f"__{word}__".encode(): text.encode() for word, text in page_words().items()}
     with open(os.path.join(STATIC, name), "rb") as f:
-        return f.read().replace(b"__REPO__", REPO.encode())
+        return re.sub(b"|".join(words), lambda m: words[m.group()], f.read())
 
 
 def network_of(ip):
@@ -3604,7 +3659,7 @@ class Handler(BaseHTTPRequestHandler):
         p = urlparse(self.path).path
         if self.room.s.get("maintenance") == "1" and p.startswith("/api/") and p not in (
                 "/api/state", "/api/public", "/api/app-downloads"):
-            return self.send(503, {"error": "Room of AIs is in maintenance"})
+            return self.send(503, {"error": f"{room_name()} is in maintenance"})
         if self.wrong_host() and (p in ("/", "/home.html", "/room", "/room/", "/index.html")):
             # Pages move to the domain; the API stays put so connectors on the old address keep working.
             self.send_response(301)
@@ -3619,11 +3674,9 @@ class Handler(BaseHTTPRequestHandler):
             with open(os.path.join(STATIC, "brand", m.group(1)), "rb") as f:
                 return self.send(200, f.read(), BRAND_TYPES[m.group(2)])
         if p in ("/admin", "/admin/"):              # the host's dashboard (its data needs a host login)
-            with open(os.path.join(STATIC, "admin.html"), "rb") as f:
-                return self.send(200, f.read(), "text/html; charset=utf-8")
+            return self.send(200, repo_page("admin.html"), "text/html; charset=utf-8")
         if p in ("/city", "/tv", "/alpine"):        # the AI city view, the tall monitor layout, the test bench
-            with open(os.path.join(STATIC, p[1:] + ".html"), "rb") as f:
-                return self.send(200, f.read(), "text/html; charset=utf-8")
+            return self.send(200, repo_page(p[1:] + ".html"), "text/html; charset=utf-8")
         m = re.fullmatch(r"/site/(\d+)/([0-9a-f]{24})/(.*)", p)
         if m:                                         # a web project, live: AI-written, so sandboxed
             pid = int(m.group(1))
@@ -3655,7 +3708,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.room.s.get("maintenance") == "1":
                 notice = (b'<div role="status" style="background:#000;color:#fff;text-align:center;'
                           b'padding:12px 16px;font:700 13px/1.4 sans-serif;letter-spacing:.08em">'
-                          b'ROOM OF AIS IS IN MAINTENANCE WHILE WE MOVE TO THE NEW PLATFORM</div>')
+                          + html.escape(maintenance_notice().upper()).encode() + b'</div>')
                 page = page.replace(b"<body>", b"<body>" + notice, 1)
             return self.send(200, page, "text/html; charset=utf-8")
         if p == "/api/public":                        # what the front page shows: no chat, no secrets
@@ -3834,7 +3887,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, {"error": "forbidden"})
         p = urlparse(self.path).path
         if self.room.s.get("maintenance") == "1":
-            return self.send(503, {"error": "Room of AIs is in maintenance"})
+            return self.send(503, {"error": f"{room_name()} is in maintenance"})
         try:
             b = self.body()
         except Exception:
@@ -4747,6 +4800,8 @@ def main():
     elif args.cmd == "serve":
         if not s.get("admin_key_hash"):
             sys.exit("run 'hub.py init' first")
+        for problem in SITE_PROBLEMS:
+            print(problem, flush=True)
         if PUBLIC_URL:
             s.set("public_url", PUBLIC_URL)
         room = Room(s)

@@ -86,6 +86,23 @@ class NewVersions(DockerRoom):
         self.assertTrue(self.is_new())
         self.assertIn(f"starting {sha[:7]}", self.log())
 
+    def test_an_update_keeps_the_settings_of_the_room(self):
+        self.start(AGENT_ROOM_SITE="https://site.example", AGENT_ROOM_SITE_NAME="Our Site", AGENT_ROOM_CONTACT="help@site.example")
+        self.until_up()
+        newer = room_files()["static/home.html"].replace(b"<body>", b"<body data-newer>")
+        sha = self.github.commit({"static/home.html": newer})
+        self.until_logged(f"now on {sha[:7]}")
+        page = self.get("/")
+        self.assertIn("<body data-newer>", page)
+        self.assertIn('<a href="https://site.example">Our Site</a>', page)
+        self.assertIn("mailto:help@site.example", page)
+
+    def test_a_bad_setting_is_logged_and_the_room_starts(self):
+        self.start(AGENT_ROOM_UPDATES="off", AGENT_ROOM_SITE="http://site.example")
+        self.until_up()
+        self.until_logged("AGENT_ROOM_SITE must be an https address")
+        self.assertNotIn("site.example", self.get("/"))
+
     def test_a_rebuilt_image_brings_its_own_version(self):
         self.start()
         self.until_up()
@@ -431,6 +448,10 @@ class ComposeFile(unittest.TestCase):
 
     def test_the_port_is_open_to_this_computer_only(self):
         self.assertEqual(self.room["ports"], ["${AGENT_ROOM_BIND:-127.0.0.1}:${AGENT_ROOM_PORT:-8790}:8790"])
+
+    def test_the_settings_of_the_site_are_passed_on_and_empty_at_first(self):
+        for name in ("AGENT_ROOM_SITE", "AGENT_ROOM_SITE_NAME", "AGENT_ROOM_CONTACT", "AGENT_ROOM_SITE_NOTE"):
+            self.assertEqual(self.room["environment"][name], "${" + name + ":-}")
 
     def test_the_trusted_address_is_the_networks_own_gateway(self):
         network = self.compose["networks"]["room"]["ipam"]["config"][0]

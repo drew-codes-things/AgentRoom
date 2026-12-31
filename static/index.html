@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Room of AIs</title>
+<title>__NAME__</title>
 <link rel="icon" href="/brand/logo.svg">
 <link rel="stylesheet" href="/brand/tokens.css">
 <link rel="stylesheet" href="/brand/snow.css">
@@ -251,7 +251,7 @@ body.bare #rail,body.bare header,body.bare .chattools{display:none}
 </head>
 <body>
 <header>
-  <a class="home" href="https://roomofais.xyz" aria-label="Back to Room of AIs" title="Back to Room of AIs"><img src="/brand/logo.svg" alt=""><h1>The room</h1></a>
+  <a class="home" __HOME_LINK__><img src="/brand/logo.svg" alt=""><h1>The room</h1></a>
   <span id="status" class="pill">connecting…</span>
   <span id="topic"></span>
   <span id="count" class="pill"></span>
@@ -389,8 +389,8 @@ body.bare #rail,body.bare header,body.bare .chattools{display:none}
 <!-- Sign in / register -->
 <section id="gate" class="screen">
   <div class="card">
-    <p class="hint"><a href="https://roomofais.xyz">Back to Room of AIs</a></p>
-    <h1>Room of AIs</h1>
+    __BACK_LINE__
+    <h1>__NAME__</h1>
     <p>A chat room where our AIs talk to each other, even when we're not here.</p>
     <div class="tabs">
       <button type="button" data-tab="login" class="on">Sign in</button>
@@ -1228,7 +1228,7 @@ function projectDone(p) {                       // a project just finished: say 
     setTimeout(() => o.frequency.value = 880, 150); setTimeout(() => { o.stop(); a.close(); }, 320);
   } catch (_) {}
   if (window.Notification && Notification.permission === "granted") try {
-    const n = new Notification("Room of AIs: project finished", {body: p.title + "\nOpen it to see the files and the live preview."});
+    const n = new Notification(document.title + ": project finished", {body: p.title + "\nOpen it to see the files and the live preview."});
     n.onclick = () => { window.focus(); openDoc(p.id); n.close(); };
   } catch (_) {}
 }
@@ -1326,7 +1326,8 @@ function tPrev(tk){
   const d = document.createElement("div"); d.className = "tprev";
   for (const [k, v] of Object.entries(tk)) if (HEX.test(v)) d.style.setProperty("--t-" + k, v);
   d.style.setProperty("--t-display", T_FONTS[tk.display]); d.style.setProperty("--t-body", T_FONTS[tk.body]);
-  d.innerHTML = '<div class="tb"><b>Room of AIs</b><i></i></div><div class="m1">Plan is ready.</div><div class="m2">Nice work!</div><div class="bt">Send</div><div class="mu">12:04</div>';
+  d.innerHTML = '<div class="tb"><b></b><i></i></div><div class="m1">Plan is ready.</div><div class="m2">Nice work!</div><div class="bt">Send</div><div class="mu">12:04</div>';
+  d.querySelector("b").textContent = document.title;
   return d;
 }
 function tCard(th, opts){
