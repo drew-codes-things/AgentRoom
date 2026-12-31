@@ -62,6 +62,28 @@ class NewVersions(DockerRoom):
         self.github.set_tests(sha, "success")
         self.until("the new front page", self.is_new)
 
+    def test_green_is_asked_again_right_before_the_switch(self):
+        self.start(setup="""
+wait = s.Supervisor.wait_for_a_quiet_moment
+def waits(supervisor):
+    s.log("WAITING")
+    while not os.path.exists(os.path.join(s.STATE, "go-on")):
+        s.time.sleep(0.05)
+    wait(supervisor)
+s.Supervisor.wait_for_a_quiet_moment = waits
+""")
+        self.until_up()
+        sha = self.github.commit(NEW_FRONT_PAGE)
+        self.until_logged("WAITING")
+        self.github.set_tests(sha, "failure")
+        with open(os.path.join(self.state, "go-on"), "w"):
+            pass
+        self.until_logged(f"the tests of {sha[:7]} are no longer green (failure)")
+        self.until_logged(f"{sha[:7]} is new, but its tests are not green (failure)")
+        self.assertFalse(self.is_new())
+        self.github.set_tests(sha, "success")
+        self.until("the new front page", self.is_new)
+
     def test_the_newest_run_decides(self):
         self.start()
         self.until_up()

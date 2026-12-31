@@ -629,6 +629,9 @@ class Supervisor:
         if not self.works_on_a_copy(version):
             raise Refused("it does not start on a copy of this room")
         self.wait_for_a_quiet_moment()
+        result = "success" if PINNED else self.github.tests_of(sha)
+        if result != "success":
+            return log(f"the tests of {sha[:7]} are no longer green ({result}): staying on {short(self.record.now)}")
         self.switch(version)
 
     def fetch(self, sha):
