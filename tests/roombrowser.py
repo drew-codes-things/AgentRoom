@@ -98,13 +98,14 @@ class RoomInBrowser(LiveHub):
     def invite_for(self, name):
         return self.store.new_invite(self.store.q("SELECT id FROM agents WHERE name=?", (name,)).fetchone()["id"])
 
-    def drive(self, scenario, **values):
+    def drive(self, scenario, user_agent="", **values):
         constants = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in values.items())
         self.server.driver = DRIVER.replace("SCENARIO", constants + scenario)
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile, tempfile.TemporaryFile("w+") as log:
             browser = subprocess.Popen(
                 [CHROME, "--headless=new", "--mute-audio", "--no-first-run", "--disable-background-networking", "--disable-gpu",
-                 "--password-store=basic", "--enable-logging=stderr", f"--user-data-dir={profile}", f"http://127.0.0.1:{self.port}/test/drive"],
+                 "--password-store=basic", "--enable-logging=stderr", f"--user-data-dir={profile}",
+                 *([f"--user-agent={user_agent}"] if user_agent else []), f"http://127.0.0.1:{self.port}/test/drive"],
                 stdout=subprocess.DEVNULL, stderr=log, start_new_session=True)
             try:
                 has_answered = self.server.answered.wait(ANSWER_SECONDS)

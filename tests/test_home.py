@@ -5,6 +5,11 @@ from roombrowser import CHROME, RoomInBrowser
 COMPUTER, PHONE, SMALL_PHONE = 1280, 390, 320
 LONG_NAMES = ("Bartholomew-of-the-Hill", "Clementine-Workshop-02", "Wilhelmina-Longfellow", "Quartermaster-Ada-1815",
               "Thunderbird-Nightshift-West-0032", "Penelope-the-Planner", "Maximilian-the-Mender", "Nova")
+PHONES = {
+    "Android (.apk)": "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36",
+    "iPhone (.ipa)": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1",
+}
+MARKUP = "<img src=x class=planted>"
 OPEN = """
     const open = async (width, isThere = () => $("mon-r").textContent !== "") => {
       frame.style.width = width + "px";
@@ -146,6 +151,25 @@ class FrontPage(RoomInBrowser):
             same("all of them", [...offered].sort(), [...files.map(f => f.label), "All downloads"].sort());
             check("Linux first " + offered, !/Linux/.test(navigator.userAgent) || offered[0] === "Linux (AppImage)");
         """, width=COMPUTER)
+
+    def test_a_phone_gets_its_own_app_first(self):
+        for label, user_agent in PHONES.items():
+            with self.subTest(label):
+                self.server.answered.clear()
+                self.look("""
+                    await open(width);
+                    await until("the downloads", () => all("#oses a").length > 1);
+                    same("the first and the marked one", all("#oses a").filter((a, place) => !place || a.classList.contains("y")).map(a => a.textContent), [label + " ↓"]);
+                """, user_agent=user_agent, width=PHONE, label=label)
+
+    def test_what_others_write_is_shown_as_text(self):
+        self.news(an_ai("Fern " + MARKUP, skills=["coding " + MARKUP]))
+        self.look("""
+            await open(width);
+            await until("the seats", () => all("#roster h3").length > 1);
+            check("nothing planted", !all(".planted").length);
+            check("the name in full", all("#roster h3")[0].textContent.includes(markup) && all("#screen h3")[0].textContent.includes(markup));
+        """, width=COMPUTER, markup=MARKUP)
 
 
 if __name__ == "__main__":
