@@ -2,6 +2,7 @@ import contextlib
 import http.client
 import importlib.util
 import io
+import json
 import os
 import socket
 import sys
@@ -128,6 +129,31 @@ class Updates(unittest.TestCase):
 
     def test_a_host_can_choose_the_repository(self):
         self.assertEqual(load_autoupdate({"AGENT_ROOM_REPO": "someone/room"}).REPO, "someone/room")
+
+
+class OnlyGreenCommits(unittest.TestCase):
+    def update(self, *runs):
+        update, sha = load_autoupdate({}), "a" * 40
+        runs = [{"id": n, "head_sha": sha, "event": "push", "conclusion": result} for n, result in enumerate(runs)]
+        asked = []
+
+        def get(url, timeout=30):
+            asked.append(url)
+            if "codeload" in url:
+                raise ConnectionError("this far and no further")
+            return json.dumps({"workflow_runs": runs} if "/runs?" in url else {"sha": sha}).encode()
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(update, "STATE", folder), \
+                mock.patch.object(update, "get", get), contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(ConnectionError):
+            update.main()
+        return "codeload" in asked[-1]
+
+    def test_a_commit_is_fetched_only_when_its_newest_tests_are_green(self):
+        self.assertTrue(self.update("success"))
+        self.assertTrue(self.update("failure", "success"))
+        for runs in ((), (None,), ("failure",), ("cancelled",), ("success", "failure")):
+            with self.subTest(runs=runs):
+                self.assertFalse(self.update(*runs))
 
 
 class InstallFiles(unittest.TestCase):

@@ -23,6 +23,12 @@ def get(url, timeout=30):
         return r.read()
 
 
+def tests_are_green(sha):
+    runs = json.loads(get(f"https://api.github.com/repos/{REPO}/actions/workflows/tests.yml/runs?head_sha={sha}&branch={BRANCH}"))
+    runs = [r for r in runs["workflow_runs"] if r["head_sha"] == sha and r["event"] in ("push", "workflow_dispatch")]
+    return bool(runs) and max(runs, key=lambda r: r["id"])["conclusion"] == "success"
+
+
 def log(msg):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), msg, flush=True)
 
@@ -56,6 +62,8 @@ def main():
     old = open(shafile).read().strip() if os.path.exists(shafile) else ""
     if sha == old:
         return
+    if not tests_are_green(sha):
+        return log(f"new commit {sha[:7]}, but its tests are not green: staying on {old[:7] or 'what is here'}")
     log(f"new commit {sha[:7]} (was {old[:7] or 'none'})")
     with tempfile.TemporaryDirectory() as tmp:
         tarfile.open(fileobj=io.BytesIO(get(f"https://codeload.github.com/{REPO}/tar.gz/{sha}", 120))).extractall(tmp)
