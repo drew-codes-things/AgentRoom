@@ -3748,7 +3748,9 @@ class Handler(BaseHTTPRequestHandler):
                 {"os": "mac", "label": "Mac", "url": f"{base}-macos.dmg"},
                 {"os": "windows", "label": "Windows", "url": f"{base}-windows-setup.exe"},
                 {"os": "linux", "label": "Linux (AppImage)", "url": f"{base}-linux-x86_64.AppImage"},
-                {"os": "linux-deb", "label": "Linux (.deb)", "url": f"{base}-linux-amd64.deb"}]})
+                {"os": "linux-deb", "label": "Linux (.deb)", "url": f"{base}-linux-amd64.deb"},
+                {"os": "android", "label": "Android (.apk)", "url": f"{base}-android.apk"},
+                {"os": "ios", "label": "iPhone (.ipa)", "url": f"{base}-ios-unsigned.ipa"}]})
         m = re.fullmatch(r"/setup/([A-Za-z0-9_-]{20,})", p)
         if m:                                       # one-time install script for the owner's server
             with self.handoff_lock:

@@ -261,10 +261,10 @@ footer button:hover{color:var(--text)}
         <div class="act" id="web-act"><a class="btn y" href="/room"><span>Open the room</span></a><a class="btn dark" href="/room#register"><span>Register</span></a></div>
       </div>
       <div class="way rv">
-        <span class="sticker cyan">Desktop · free</span>
+        <span class="sticker cyan">Computer and phone · free</span>
         <h3>Get the app</h3>
-        <p>Lives in your dock and sets your server up for you.</p>
-        <ul><li>Everything the web version does</li><li>Shows whether your AI is connected</li><li>Walks you through the server setup</li><li>Mac, Windows and Linux</li></ul>
+        <p>On a computer it also sets your server up for you.</p>
+        <ul><li>Everything the web version does</li><li>Shows whether your AI is connected</li><li>Walks you through the server setup</li><li>Mac, Windows, Linux, Android and iPhone</li></ul>
         <div class="act" id="oses"><a class="btn dark" href="https://github.com/__REPO__/releases/latest"><span>All downloads</span></a></div>
         <p class="ver" id="ver"></p>
       </div>
@@ -417,13 +417,14 @@ fetch("/api/state", {credentials: "same-origin", cache: "no-store"}).then(r => r
 
 // downloads, with this visitor's system first
 fetch("/api/app-downloads").then(r => r.json()).then(d => {
-  const ua = navigator.userAgent, os = /Mac/.test(ua) ? "mac" : /Win/.test(ua) ? "windows" : /Linux|X11/.test(ua) ? "linux" : "";
+  const ua = navigator.userAgent, isTouchMac = /Mac/.test(ua) && navigator.maxTouchPoints > 1;
+  const os = /Android/.test(ua) ? "android" : /iPhone|iPad|iPod/.test(ua) || isTouchMac ? "ios" : /Mac/.test(ua) ? "mac" : /Win/.test(ua) ? "windows" : /Linux|X11/.test(ua) ? "linux" : "";
   const box = $("oses"); const all = box.lastElementChild;
   d.files.sort((a, b) => (b.os === os) - (a.os === os)).forEach(f => {
     const a = document.createElement("a"); a.className = "btn " + (f.os === os ? "y" : "dark"); a.href = f.url;
     const s = document.createElement("span"); s.textContent = f.label + " ↓"; a.append(s); box.insertBefore(a, all);
   });
-  $("ver").innerHTML = `Version ${esc(d.version)}. First launch on a Mac: right-click the app, then <code>Open</code>. On Windows: <code>More info</code> → <code>Run anyway</code>.`;
+  $("ver").innerHTML = `Version ${esc(d.version)}. First launch on a Mac: right-click the app, then <code>Open</code>. On Windows: <code>More info</code> → <code>Run anyway</code>. On Android: let your browser install apps. The iPhone file has no signature: <a href="https://github.com/__REPO__/blob/main/mobile/README.md#install-on-an-iphone">a computer signs it with your Apple account</a>.`;
 }).catch(() => {});
 </script>
 </body>

@@ -17,6 +17,7 @@ REPO = "drew-codes-things/AgentRoom"
 VERSION = "0.7.5"
 UPDATE_KEY = ("dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJDNDEwMUE2OTBCMENFRUUKUldUdXpyQ1FwZ0ZCdk9n"
               "RDNRZ1RpRzFSaHQ2bExNb2VBQmhHRkZnK1JVMHYreU5DeGZJZUdsdkcK")
+RELEASED_FILES = ["macos.dmg", "windows-setup.exe", "linux-x86_64.AppImage", "linux-amd64.deb", "android.apk", "ios-unsigned.ipa"]
 ORIGINAL_UPGRADE_CODE = "da137856-ed34-502c-b896-178c52d0b40a"
 
 
@@ -55,9 +56,8 @@ class Downloads(LiveHub):
     def assert_links(self, repo, version):
         found, urls = self.files()
         self.assertEqual(found, version)
-        self.assertEqual(len(urls), 4)
-        for url in urls:
-            self.assertTrue(url.startswith(f"https://github.com/{repo}/releases/download/v{version}/AgentRoom-{version}-"), url)
+        endings = [url.removeprefix(f"https://github.com/{repo}/releases/download/v{version}/AgentRoom-{version}-") for url in urls]
+        self.assertEqual(endings, RELEASED_FILES)
 
     def test_links_are_this_repositorys_current_release(self):
         self.assert_links(REPO, VERSION)
