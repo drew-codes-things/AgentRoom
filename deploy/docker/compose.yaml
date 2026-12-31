@@ -1,0 +1,51 @@
+name: agent-room
+
+services:
+  room:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      args:
+        AGENT_ROOM_UID: "${AGENT_ROOM_UID:-10998}"
+        AGENT_ROOM_GID: "${AGENT_ROOM_GID:-10998}"
+    image: agent-room
+    user: "${AGENT_ROOM_UID:-10998}:${AGENT_ROOM_GID:-10998}"
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 40s
+    environment:
+      AGENT_ROOM_PUBLIC_URL: "${AGENT_ROOM_PUBLIC_URL:-}"
+      AGENT_ROOM_TRUSTED_PROXIES: "${AGENT_ROOM_TRUSTED_PROXIES:-${AGENT_ROOM_PUBLIC_URL:+172.29.87.1}}"
+      AGENT_ROOM_REPO: "${AGENT_ROOM_REPO:-drew-codes-things/AgentRoom}"
+      AGENT_ROOM_UPDATES: "${AGENT_ROOM_UPDATES:-on}"
+      AGENT_ROOM_VERSION: "${AGENT_ROOM_VERSION:-}"
+    ports:
+      - "${AGENT_ROOM_BIND:-127.0.0.1}:${AGENT_ROOM_PORT:-8790}:8790"
+    volumes:
+      - "${AGENT_ROOM_STATE_FOLDER:-state}:/var/lib/agent-room"
+      - "code:/var/lib/agent-room-code"
+    networks:
+      - room
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
+    pids_limit: 1024
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  room:
+    ipam:
+      config:
+        - subnet: 172.29.87.0/28
+          gateway: 172.29.87.1
+
+volumes:
+  state:
+  code:

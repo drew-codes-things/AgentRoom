@@ -1,0 +1,452 @@
+import contextlib
+import io
+import json
+import os
+import signal
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dockerroom import ROOT, SUPERVISOR, DockerRoom, FakeGitHub, load_supervisor, on_the_real_room, packed, room_files, with_start
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+NEW_FRONT_PAGE = {"static/home.html": b"<!doctype html><p>the new front page</p>"}
+CHANGES_THE_DATABASE = """db = sqlite3.connect(os.path.join(STATE, 'room.db'))
+db.execute('ALTER TABLE messages RENAME COLUMN text TO words')
+db.commit()
+db.close()
+"""
+
+
+class NewVersions(DockerRoom):
+    def is_new(self):
+        return "the new front page" in self.get("/")
+
+    def test_a_green_commit_goes_live_and_keeps_what_was_written(self):
+        self.start()
+        self.until_up()
+        self.write_message("written before")
+        sha = self.github.commit(NEW_FRONT_PAGE)
+        self.until("the new front page", self.is_new)
+        self.until_logged(f"now on {sha[:7]}")
+        self.assertEqual(self.messages(), ["written before"])
+        away = float(self.log().split("The room was away for ")[1].split(" ")[0])
+        self.assertLess(away, 5)
+        self.assertTrue(os.path.exists(os.path.join(self.state, "before-update", "room.db")))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "trial")))
+
+    def test_it_waits_until_the_tests_of_that_commit_are_green(self):
+        self.start()
+        self.until_up()
+        sha = self.github.commit(NEW_FRONT_PAGE, "unknown")
+        for result in ("unknown", "in_progress", "failure", "cancelled"):
+            self.github.set_tests(sha, result)
+            self.until_logged(f"{sha[:7]} is new, but its tests are not green ({result})")
+        self.github.set_tests(sha, "success", event="pull_request")
+        self.until_logged("not green (unknown)", times=2)
+        self.assertNotIn("archive", self.github.asked)
+        self.github.set_tests(sha, "success")
+        self.until("the new front page", self.is_new)
+
+    def test_the_newest_run_decides(self):
+        self.start()
+        self.until_up()
+        sha = self.github.commit(NEW_FRONT_PAGE)
+        self.github.runs[sha].append({**self.github.runs[sha][0], "id": 9, "conclusion": "failure"})
+        self.github.runs[sha].insert(0, {**self.github.runs[sha][0], "id": 8})
+        self.until_logged("not green (failure)")
+        self.assertFalse(self.is_new())
+
+    def test_a_commit_that_changes_only_other_files_needs_no_restart(self):
+        self.start()
+        self.until_up()
+        sha = self.github.commit({"README.md": b"new words", "mobile/app.kt": b"x"})
+        self.until_logged(f"{sha[:7]} changes nothing in the room itself")
+        self.assertEqual(self.starts_of_the_room(), 1)
+
+    def test_after_a_restart_the_new_version_is_still_there_without_internet(self):
+        self.start()
+        self.until_up()
+        sha = self.github.commit(NEW_FRONT_PAGE)
+        self.until_logged(f"now on {sha[:7]}")
+        self.stop()
+        self.github.is_down = True
+        self.start()
+        self.until_up()
+        self.assertTrue(self.is_new())
+        self.assertIn(f"starting {sha[:7]}", self.log())
+
+    def test_a_rebuilt_image_brings_its_own_version(self):
+        self.start()
+        self.until_up()
+        sha = self.github.commit(NEW_FRONT_PAGE)
+        self.until_logged(f"now on {sha[:7]}")
+        self.stop()
+        self.write_shipped({"static/home.html": b"<p>from the rebuilt image</p>"})
+        self.start(AGENT_ROOM_UPDATES="off")
+        self.until("the rebuilt page", lambda: "from the rebuilt image" in self.get("/"))
+
+    def test_damaged_files_are_noticed_at_the_start(self):
+        self.start()
+        self.until_up()
+        sha = self.github.commit(NEW_FRONT_PAGE)
+        self.until_logged(f"now on {sha[:7]}")
+        self.stop()
+        with open(os.path.join(self.code, "versions", sha, "hub.py"), "w") as f:
+            f.write("half a fi")
+        self.start(AGENT_ROOM_UPDATES="off")
+        self.until_logged("are damaged")
+        self.until_up()
+
+
+class BrokenVersions(DockerRoom):
+    def refused(self, changes, reason, extra=()):
+        self.start()
+        self.until_up()
+        sha = self.github.commit(changes, extra=extra)
+        self.until_logged(f"{sha[:7]} is not used: {reason}")
+        asked = len(self.github.asked)
+        self.until("three more looks", lambda: len(self.github.asked) > asked + 3)
+        self.assertEqual(self.github.asked.count("archive"), 1)
+        self.assertTrue(self.get("/healthz"))
+
+    def test_code_that_is_not_python_is_refused_once(self):
+        self.refused({"city.py": b"def broken(:\n"}, "city.py is not valid Python")
+        self.assertEqual(self.starts_of_the_room(), 1)
+
+    def test_a_link_in_the_archive_is_refused(self):
+        link = tarfile.TarInfo("AgentRoom-x/static/keys")
+        link.type, link.linkname = tarfile.SYMTYPE, "/var/lib/agent-room/room.db"
+        self.refused({}, "the archive holds a link", extra=[link])
+
+    def test_a_version_that_does_not_start_never_touches_the_room(self):
+        self.refused({"hub.py": with_start("    sys.exit('broken')\n")}, "it does not start on a copy of this room")
+        self.assertEqual(self.starts_of_the_room(), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "before-update")))
+
+    def test_a_version_that_breaks_the_real_database_is_taken_back(self):
+        self.start()
+        self.until_up()
+        self.write_message("written before")
+        sha = self.github.commit({"hub.py": on_the_real_room(CHANGES_THE_DATABASE + "time.sleep(60)")})
+        self.until_logged(f"{sha[:7]} is not used: it did not answer after the update")
+        self.until_up()
+        self.assertEqual(self.messages(), ["written before"])
+        asked = len(self.github.asked)
+        self.until("three more looks", lambda: len(self.github.asked) > asked + 3)
+        self.assertEqual(self.github.asked.count("archive"), 1)
+
+    def test_the_next_good_commit_is_taken_after_a_bad_one(self):
+        self.refused({"city.py": b"def broken(:\n"}, "city.py is not valid Python")
+        sha = self.github.commit(NEW_FRONT_PAGE)
+        self.until_logged(f"now on {sha[:7]}")
+
+    def test_a_version_that_keeps_falling_goes_back_and_loses_no_message(self):
+        self.start()
+        self.until_up()
+        falls = "threading.Timer(5, lambda: os._exit(3)).start()"
+        sha = self.github.commit({"hub.py": on_the_real_room(falls)})
+        self.until_logged(f"now on {sha[:7]}")
+        self.write_message("written on the new version")
+        self.until_logged(f"{sha[:7]} keeps stopping: going back to the version in the image")
+        self.until_up()
+        self.assertEqual(self.messages(), ["written on the new version"])
+
+
+class BadDays(DockerRoom):
+    def test_the_first_start_works_without_internet_and_hides_the_keys(self):
+        self.github.is_down = True
+        self.start()
+        self.until_up()
+        self.until_logged("GitHub can't be reached")
+        keys = os.path.join(self.state, "first-keys.txt")
+        with open(keys) as f:
+            words = f.read().split()
+        self.assertEqual(stat.S_IMODE(os.stat(keys).st_mode), 0o600)
+        self.assertIn("admin", words)
+        self.assertNotIn(words[-1], self.log())
+
+    def test_an_existing_room_gets_no_new_keys(self):
+        self.start()
+        self.until_up()
+        self.stop()
+        os.unlink(os.path.join(self.state, "first-keys.txt"))
+        self.start()
+        self.until_up()
+        self.assertFalse(os.path.exists(os.path.join(self.state, "first-keys.txt")))
+
+    def test_half_a_download_is_tried_again_later(self):
+        self.start()
+        self.until_up()
+        self.github.cuts_downloads = True
+        sha = self.github.commit(NEW_FRONT_PAGE)
+        self.until_logged("the download broke off")
+        self.assertTrue(self.get("/healthz"))
+        self.github.cuts_downloads = False
+        self.until_logged(f"now on {sha[:7]}")
+
+    def test_a_full_disk_leaves_the_room_alone(self):
+        self.start(setup="import collections; s.shutil.disk_usage = lambda path: collections.namedtuple('U', 'free')(1)")
+        self.until_up()
+        self.github.commit(NEW_FRONT_PAGE)
+        self.until_logged("the disk is too full")
+        self.assertEqual(self.starts_of_the_room(), 1)
+        self.assertNotIn("archive", self.github.asked)
+
+    def test_a_disk_that_fills_up_in_the_middle_brings_the_old_version_back(self):
+        full = """
+save = s.Record.save
+def fails(record):
+    if record.now and record.now["code"] != "image" or record.bad:
+        raise OSError("No space left on device")
+    save(record)
+s.Record.save = fails
+"""
+        self.start(setup=full)
+        self.until_up()
+        self.write_message("written before")
+        sha = self.github.commit(NEW_FRONT_PAGE)
+        self.until_logged(f"{sha[:7]} is not used: the disk would not keep the note")
+        self.until_up()
+        self.write_message("written after")
+        self.kill()
+        self.start(AGENT_ROOM_UPDATES="off")
+        self.until_logged("was interrupted")
+        self.until_up()
+        self.assertEqual(self.messages(), ["written before", "written after"])
+
+    def test_power_lost_in_the_middle_of_an_update(self):
+        self.start()
+        self.until_up()
+        self.write_message("written before")
+        sha = self.github.commit({"hub.py": on_the_real_room(CHANGES_THE_DATABASE + "print('CHANGED', flush=True)\ntime.sleep(60)")})
+        self.until_logged("CHANGED")
+        self.kill()
+        self.github.is_down = True
+        self.start()
+        self.until_logged(f"the update to {sha[:7]} was interrupted")
+        self.until_up()
+        self.assertEqual(self.messages(), ["written before"])
+
+    def test_a_room_that_falls_is_started_again(self):
+        self.start(AGENT_ROOM_UPDATES="off")
+        self.until_up()
+        children = subprocess.run(["ps", "-o", "pid=", "--ppid", str(self.process.pid)], capture_output=True, text=True).stdout.split()
+        for pid in children:
+            os.kill(int(pid), signal.SIGKILL)
+        self.until_logged("the room stopped by itself")
+        self.until("the room starts again", lambda: self.starts_of_the_room() == 2)
+        self.until_up()
+
+    def test_it_stops_cleanly_and_leaves_nothing_running(self):
+        self.start()
+        self.until_up()
+        began = time.monotonic()
+        self.stop()
+        self.assertLess(time.monotonic() - began, 10)
+        self.assertEqual(self.get("/healthz"), "")
+        self.assertTrue(self.lines[-1].endswith("stopped"))
+
+
+class Choices(DockerRoom):
+    def test_updates_can_be_switched_off(self):
+        self.github.commit(NEW_FRONT_PAGE)
+        self.start(AGENT_ROOM_UPDATES="off")
+        self.until_logged("updates are switched off")
+        self.until_up()
+        time.sleep(1)
+        self.assertEqual(self.github.asked, [])
+
+    def test_a_pinned_version_is_fetched_and_kept(self):
+        wanted = self.github.commit(NEW_FRONT_PAGE, "unknown")
+        self.github.commit({"static/home.html": b"<p>newer</p>"})
+        self.start(AGENT_ROOM_VERSION=wanted)
+        self.until_logged(f"now on {wanted[:7]}")
+        time.sleep(1)
+        self.assertEqual(self.github.asked, ["archive"])
+
+    def test_a_pin_that_is_no_commit_changes_nothing(self):
+        self.start(AGENT_ROOM_VERSION="v1.0")
+        self.until_logged("AGENT_ROOM_VERSION must be a whole commit number")
+        self.until_up()
+        self.assertEqual(self.github.asked, [])
+
+    def test_the_hub_command_uses_the_running_version(self):
+        self.start(AGENT_ROOM_UPDATES="off")
+        self.until_up()
+        with mock.patch.dict(os.environ, {"AGENT_ROOM_STATE": self.state, "AGENT_ROOM_CODE": self.code}):
+            supervisor = load_supervisor()
+        supervisor.SHIPPED = self.shipped
+        with mock.patch.object(sys, "argv", ["supervisor.py", "hub", "list"]), mock.patch.object(os, "execv") as run:
+            run.side_effect = SystemExit
+            with self.assertRaises(SystemExit):
+                supervisor.main()
+        self.assertEqual(run.call_args.args[1][1:], [os.path.join(self.shipped, "hub.py"), "list"])
+
+
+class Archives(unittest.TestCase):
+    def setUp(self):
+        self.supervisor = load_supervisor()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.archive, self.folder = os.path.join(folder.name, "archive"), os.path.join(folder.name, "fresh")
+        os.mkdir(self.folder)
+
+    def unpack(self, content):
+        with open(self.archive, "wb") as f:
+            f.write(content)
+        self.supervisor.unpack(self.archive, self.folder)
+
+    def member(self, name, kind=tarfile.REGTYPE, size=0):
+        member = tarfile.TarInfo(name)
+        member.type, member.size, member.linkname = kind, size, "hub.py"
+        return member
+
+    def test_only_the_rooms_own_files_are_written(self):
+        self.unpack(packed({"hub.py": b"1", "static/brand/a.css": b"2", "README.md": b"3", "deploy/x.py": b"4", "LICENSE": b"5"}))
+        found = sorted(os.path.relpath(os.path.join(base, name), self.folder) for base, _, names in os.walk(self.folder) for name in names)
+        self.assertEqual(found, ["LICENSE", "hub.py", "static/brand/a.css"])
+
+    def test_links_devices_and_outside_paths_are_refused(self):
+        for name, kind in (("AgentRoom-x/a", tarfile.SYMTYPE), ("AgentRoom-x/a", tarfile.LNKTYPE), ("AgentRoom-x/a", tarfile.FIFOTYPE),
+                           ("AgentRoom-x/a", tarfile.CHRTYPE), ("AgentRoom-x/../../a.py", tarfile.REGTYPE), ("/a.py", tarfile.REGTYPE),
+                           ("AgentRoom-x/static/..\\a", tarfile.REGTYPE), ("Other/a.py", tarfile.REGTYPE), ("a.py", tarfile.REGTYPE)):
+            with self.subTest(name=name, kind=kind), self.assertRaises(self.supervisor.Refused):
+                self.unpack(packed({}, [self.member("AgentRoom-x/static/ok"), self.member(name, kind)]))
+        self.assertEqual(sorted(os.listdir(self.folder)), [])
+
+    def test_too_much_is_refused(self):
+        with mock.patch.object(self.supervisor, "MAX_UNPACKED", 1000), self.assertRaises(self.supervisor.Refused):
+            self.unpack(packed({"static/big": b"0" * 100_000}))
+        with mock.patch.object(self.supervisor, "MAX_FILES", 3), self.assertRaises(self.supervisor.Refused):
+            self.unpack(packed({f"static/{n}": b"" for n in range(9)}))
+
+    def test_a_cut_off_or_damaged_download_is_no_verdict_on_the_commit(self):
+        whole = packed(room_files())
+        for content in (whole[:-20], whole[:len(whole) // 2], b"<html>try later</html>", b""):
+            with self.subTest(size=len(content)), self.assertRaises(self.supervisor.Trouble):
+                self.unpack(content)
+
+    def test_a_version_without_a_hub_is_refused(self):
+        self.unpack(packed({"static/a": b""}))
+        with self.assertRaises(self.supervisor.Refused):
+            self.supervisor.check_python(self.folder)
+
+
+class CalmQuestions(unittest.TestCase):
+    def setUp(self):
+        self.supervisor = load_supervisor()
+        self.github = FakeGitHub()
+        self.addCleanup(self.github.close)
+        self.supervisor.API = self.supervisor.DOWNLOADS = self.github.address
+        self.client = self.supervisor.GitHub()
+
+    def test_an_unchanged_answer_is_not_sent_twice(self):
+        self.github.tip = "a" * 40
+        self.assertEqual([self.client.newest_commit(), self.client.newest_commit()], ["a" * 40] * 2)
+        self.assertEqual(self.github.unchanged, 1)
+
+    def test_it_waits_as_long_as_github_asks(self):
+        self.github.is_limited = True
+        with self.assertRaises(self.supervisor.Trouble) as caught:
+            self.client.newest_commit()
+        self.assertAlmostEqual(caught.exception.wait, 900, delta=5)
+
+    def test_a_wrong_clock_here_does_not_change_the_wait(self):
+        headers = {"X-RateLimit-Reset": "1000000900", "Date": "Sun, 09 Sep 2001 01:46:40 GMT"}
+        self.assertEqual(self.supervisor.seconds_until_allowed(headers), 900)
+        with open(SUPERVISOR, encoding="utf-8") as f:
+            self.assertNotIn("time.time()", f.read())
+
+    def test_two_questions_a_round_stay_far_under_sixty_an_hour(self):
+        self.assertLessEqual(2 * 3600 / self.supervisor.CHECK_SECONDS, 30)
+
+    def test_a_download_that_is_too_big_is_refused(self):
+        sha = self.github.commit({})
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(self.supervisor, "MAX_DOWNLOAD", 1000), \
+                self.assertRaises(self.supervisor.Refused):
+            self.client.download(sha, os.path.join(folder, "a"), lambda: False)
+
+
+class QuietMoment(unittest.TestCase):
+    def test_an_update_waits_while_a_project_is_written_but_not_for_ever(self):
+        module = load_supervisor()
+        with tempfile.TemporaryDirectory() as folder, mock.patch.multiple(module, CODE=folder, STATE=folder, QUIET_POLL_SECONDS=0.01), \
+                contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(os.environ):
+            supervisor = module.Supervisor()
+            with mock.patch.object(supervisor, "is_project_being_written", side_effect=[True, True, False]) as asked:
+                supervisor.wait_for_a_quiet_moment()
+            self.assertEqual(asked.call_count, 3)
+            with mock.patch.object(supervisor, "is_project_being_written", return_value=True), \
+                    mock.patch.object(module, "MOST_PATIENCE_SECONDS", 0.05):
+                supervisor.wait_for_a_quiet_moment()
+
+    def test_talking_is_no_project(self):
+        module = load_supervisor()
+        for doing, expected in (("", False), ("talking", False), ("work", True), ("review", True)):
+            answer = mock.MagicMock()
+            answer.__enter__.return_value = io.BytesIO(json.dumps({"agents": [{"doing": doing}]}).encode())
+            with mock.patch.object(module.LOCAL, "open", return_value=answer):
+                self.assertEqual(module.Supervisor.is_project_being_written(None), expected, doing)
+
+
+class StateFolder(unittest.TestCase):
+    def test_a_folder_of_somebody_else_is_explained(self):
+        module = load_supervisor()
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(module, "STATE", folder), \
+                mock.patch.object(os, "access", return_value=False), self.assertRaises(SystemExit) as caught:
+            module.check_state_folder()
+        self.assertIn(f"Set AGENT_ROOM_UID={os.getuid()}", str(caught.exception))
+
+
+@unittest.skipUnless(yaml, "needs PyYAML")
+class ComposeFile(unittest.TestCase):
+    def setUp(self):
+        with open(os.path.join(ROOT, "deploy", "docker", "compose.yaml"), encoding="utf-8") as f:
+            self.compose = yaml.safe_load(f)
+        self.room = self.compose["services"]["room"]
+
+    def test_the_room_is_locked_down(self):
+        room = self.room
+        self.assertIs(room["read_only"], True)
+        self.assertEqual(room["cap_drop"], ["ALL"])
+        self.assertEqual(room["security_opt"], ["no-new-privileges:true"])
+        self.assertEqual(room["user"], "${AGENT_ROOM_UID:-10998}:${AGENT_ROOM_GID:-10998}")
+        self.assertTrue(room["mem_limit"] and room["pids_limit"] and room["stop_grace_period"])
+        self.assertFalse({"privileged", "cap_add", "network_mode", "pid", "devices", "tmpfs"} & set(room))
+
+    def test_only_two_volumes_and_no_docker_socket(self):
+        self.assertEqual([v.rsplit(":", 1)[1] for v in self.room["volumes"]], ["/var/lib/agent-room", "/var/lib/agent-room-code"])
+        self.assertNotIn("docker.sock", str(self.compose))
+
+    def test_the_port_is_open_to_this_computer_only(self):
+        self.assertEqual(self.room["ports"], ["${AGENT_ROOM_BIND:-127.0.0.1}:${AGENT_ROOM_PORT:-8790}:8790"])
+
+    def test_the_trusted_address_is_the_networks_own_gateway(self):
+        network = self.compose["networks"]["room"]["ipam"]["config"][0]
+        self.assertIn(":+" + network["gateway"] + "}", self.room["environment"]["AGENT_ROOM_TRUSTED_PROXIES"])
+
+
+class Workflow(unittest.TestCase):
+    def test_every_push_to_main_runs_the_tests_and_builds_the_image(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "tests.yml"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("  push:\n    branches: [main]\n\npermissions:\n  contents: read\n", text)
+        self.assertIn("python3 -m unittest discover -s tests", text)
+        self.assertIn("deploy/docker/compose.yaml", text)
+        for word in ("paths", "secrets.", "docker push", "docker login", "packages:"):
+            self.assertNotIn(word, text)
+
+
+if __name__ == "__main__":
+    unittest.main()

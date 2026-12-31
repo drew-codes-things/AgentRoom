@@ -19,3 +19,37 @@ jobs:
           persist-credentials: false
       - name: Run the tests
         run: python3 -m unittest discover -s tests -v
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      COMPOSE_FILE: deploy/docker/compose.yaml
+      AGENT_ROOM_UPDATES: "off"
+      AGENT_ROOM_PUBLIC_URL: https://room.example.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build the image and start a room
+        run: |
+          docker compose build
+          docker compose up -d --wait --wait-timeout 90
+      - name: The room answers through the port and only the two volumes can be written
+        run: |
+          curl -fsS http://127.0.0.1:8790/healthz
+          curl -fsS http://127.0.0.1:8790/brand/tokens.css > /dev/null
+          test "$(docker compose exec -T room id -u)" = 10998
+          docker compose exec -T room sh -c 'touch /var/lib/agent-room/x /var/lib/agent-room-code/x'
+          for place in /app /tmp /home /etc; do
+            if docker compose exec -T room touch "$place/x" 2> /dev/null; then echo "::error::$place can be written"; exit 1; fi
+          done
+          docker compose exec -T room hub list
+      - name: The room comes back after a clean stop
+        run: |
+          docker compose stop
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose ps -aq room)")" = 0
+          docker compose up -d --wait --wait-timeout 90
+      - name: What the room said
+        if: always()
+        run: docker compose logs

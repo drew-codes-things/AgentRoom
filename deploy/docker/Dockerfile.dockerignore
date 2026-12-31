@@ -1,0 +1,6 @@
+*
+!*.py
+!LICENSE
+!AUTHORS
+!static
+!deploy/docker/supervisor.py
