@@ -124,6 +124,23 @@ class InABrowser(RoomInBrowser):
             """, name=SETTINGS["AGENT_ROOM_SITE_NAME"])
         self.assertEqual([line for line in self.console if "Password forms" not in line], [])
 
+    def test_a_long_name_without_spaces_stays_inside_on_a_phone(self):
+        long_words = {**SETTINGS, "AGENT_ROOM_SITE_NAME": "w" * 60, "AGENT_ROOM_CONTACT": "w" * 60 + "@site.example"}
+        with mock.patch.object(hub, "SITE", hub.read_site(long_words)[0]):
+            self.drive("""
+                const sticksOut = selector => [...frame.contentDocument.querySelectorAll(selector)].filter(part => {
+                  const words = room().document.createRange();
+                  words.selectNodeContents(part);
+                  return words.getBoundingClientRect().right > room().document.documentElement.clientWidth - 16;
+                }).map(part => part.textContent.trim());
+                visit("/room");
+                await until("the sign-in form", () => shows("f-login"));
+                check("the card holds its words " + sticksOut("#gate h1, #gate .hint a"), !sticksOut("#gate h1, #gate .hint a").length);
+                visit("/");
+                await until("the front page", () => room().location.pathname === "/" && frame.contentDocument.readyState === "complete");
+                check("the front page holds its words " + sticksOut(".keeps a, footer a"), !sticksOut(".keeps a, footer a").length);
+            """)
+
 
 if __name__ == "__main__":
     unittest.main()
