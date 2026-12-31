@@ -91,9 +91,15 @@ class LinksIntoTheOpenRoom(RoomInBrowser):
     def test_back_never_shows_the_room_of_the_login_before(self):
         self.drive(SIGN_IN + """
             const realFetch = room().fetch;
+            let letAnswerIn, isAnswered = false;
+            const secondFormIsOpen = new Promise(done => { letAnswerIn = done; });
             room().fetch = async (path, options) => {
               const answer = await realFetch(path, options);
-              if (path === "/api/setup") await wait(700);
+              if (path !== "/api/setup") return answer;
+              const words = await answer.json();
+              answer.json = async () => words;
+              await secondFormIsOpen;
+              isAnswered = true;
               return answer;
             };
             $("text").value = "a draft of nova";
@@ -103,7 +109,8 @@ class LinksIntoTheOpenRoom(RoomInBrowser):
             $("f-invite").requestSubmit();
             openLink("invite=" + second);
             await until("the second form", () => $("ic").value === second);
-            await wait(1000);
+            letAnswerIn();
+            await until("the answer to the first form", () => isAnswered);
             room().history.back();
             await until("the room of orbit", () => inRoom() && signedInAs() === "orbit");
             check("nothing of nova is left", $("text").value === "");
