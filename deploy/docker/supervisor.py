@@ -42,6 +42,8 @@ MOST_PATIENCE_SECONDS = 2 * 3600
 FALL_WINDOW_SECONDS = 600
 FALLS_BEFORE_GOING_BACK = 3
 LONGEST_RESTART_SECONDS = 60
+LONGEST_SILENCE_PAUSE_SECONDS = 1800
+SILENCE_PAUSE_GROWTH = 4
 LOOK_SECONDS = 10
 LOOK_LIMIT_SECONDS = 5
 MISSES_BEFORE_RESTART = 8
@@ -396,6 +398,7 @@ class Supervisor:
         self.restart_at = 0
         self.look_at = 0
         self.misses, self.has_answered = 0, False
+        self.silences = 0
         self.updated_at = None
         self.interrupted = None
         self.last_message = ""
@@ -536,7 +539,7 @@ class Supervisor:
         is_up = is_alive(PORT)
         self.look_at = time.monotonic() + LOOK_SECONDS
         if is_up:
-            self.misses, self.has_answered = 0, True
+            self.misses, self.has_answered, self.silences = 0, True, 0
             return self.note_answer()
         self.misses += 1
         if self.misses < (MISSES_BEFORE_RESTART if self.has_answered else MISSES_BEFORE_THE_FIRST_ANSWER):
@@ -544,7 +547,12 @@ class Supervisor:
         self.room.kill()
         self.room.wait()
         is_fresh = self.updated_at is not None and time.monotonic() - self.updated_at < FRESH_SECONDS
-        self.note_fall(f"gave no answer {self.misses} times in a row and was stopped", is_enough=is_fresh)
+        self.silences += 1
+        if self.silences == 2:
+            log(f"the room runs but does not answer on port {PORT}, and restarting does not help: from now on the pauses grow, "
+                f"up to {LONGEST_SILENCE_PAUSE_SECONDS // 60} minutes, until it answers")
+        self.note_fall(f"gave no answer {self.misses} times in a row and was stopped", is_enough=is_fresh,
+                       shortest_wait=min(LONGEST_SILENCE_PAUSE_SECONDS, SILENCE_PAUSE_GROWTH ** (self.silences - 1)))
 
     def note_answer(self):
         proving = self.record.proving
@@ -556,12 +564,12 @@ class Supervisor:
         if proving["answers"] % ANSWERS_BETWEEN_NOTES == 0 or not self.record.proving:
             self.save_if_possible()
 
-    def note_fall(self, what, is_enough=False):
+    def note_fall(self, what, is_enough=False, shortest_wait=0):
         now, proving = time.monotonic(), self.record.proving
         self.falls.append(now)
         while now - self.falls[0] > FALL_WINDOW_SECONDS:
             self.falls.popleft()
-        wait = min(LONGEST_RESTART_SECONDS, 2 ** (len(self.falls) - 1))
+        wait = max(shortest_wait, min(LONGEST_RESTART_SECONDS, 2 ** (len(self.falls) - 1)))
         log(f"the room {what}: starting it again in {wait} s")
         self.room, self.restart_at = None, now + wait
         falls = len(self.falls)
@@ -586,7 +594,7 @@ class Supervisor:
         record.now, record.before, record.proving = record.before, None, None
         self.save_if_possible()
         self.falls.clear()
-        self.restart_at, self.updated_at = 0, None
+        self.silences, self.restart_at, self.updated_at = 0, 0, None
 
     def is_project_being_written(self):
         try:
@@ -690,7 +698,7 @@ class Supervisor:
             record.now, record.before, record.proving = was
             return False
         self.falls.clear()
-        self.updated_at = time.monotonic()
+        self.silences, self.updated_at = 0, time.monotonic()
         self.look_from_now_on(has_answered=True)
         return True
 

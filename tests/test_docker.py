@@ -340,6 +340,15 @@ class HangingRoom(DockerRoom):
         self.until("the room starts again", lambda: self.starts_of_the_room() == 2)
         self.until_up()
 
+    def test_a_room_that_never_answers_can_be_stopped_during_a_long_pause(self):
+        self.write_shipped({"hub.py": on_the_real_room("time.sleep(600)")})
+        self.start("s.MISSES_BEFORE_THE_FIRST_ANSWER = 2", AGENT_ROOM_UPDATES="off")
+        self.until_logged("starting it again in 16 s")
+        self.assertEqual(self.log().count("restarting does not help"), 1)
+        began = time.monotonic()
+        self.stop()
+        self.assertLess(time.monotonic() - began, 5)
+
     def test_a_computer_that_sleeps_restarts_nothing(self):
         self.start(AGENT_ROOM_UPDATES="off")
         self.until_up()
@@ -423,6 +432,38 @@ class Watching(unittest.TestCase):
         room.kill.assert_not_called()
         self.look(is_up=False)
         room.kill.assert_called_once()
+
+    def pause_after_silence(self):
+        while self.supervisor.room:
+            self.look(is_up=False)
+        stopped_at = self.now
+        while not self.supervisor.room:
+            self.now += 1
+            self.supervisor.watch()
+        return self.now - stopped_at
+
+    def test_a_room_that_never_answers_gets_growing_pauses_until_it_answers(self):
+        self.supervisor.record.before = self.supervisor.record.proving = None
+        self.supervisor.start()
+        with mock.patch.object(self.module, "log") as log:
+            pauses = [self.pause_after_silence() for _ in range(9)]
+            self.assertEqual(pauses, sorted(pauses))
+            self.assertLess(pauses[0], 60)
+            self.assertEqual(pauses[-2:], [30 * 60] * 2)
+            said = [call.args[0] for call in log.call_args_list if "restarting does not help" in call.args[0]]
+            self.assertEqual(len(said), 1)
+            self.assertIn("port 8790", said[0])
+        self.look()
+        self.assertEqual(self.pause_after_silence(), pauses[0])
+
+    def test_another_version_starts_without_the_pauses_of_the_one_before(self):
+        before, self.supervisor.record.before = self.supervisor.record.before, None
+        for _ in range(5):
+            self.pause_after_silence()
+        self.supervisor.record.before = before
+        self.pause_after_silence()
+        self.assertFalse(self.is_on_the_new_version())
+        self.assertLess(self.pause_after_silence(), 60)
 
     def test_nobody_looks_during_a_switch(self):
         self.module.is_alive.reset_mock()
