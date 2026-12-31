@@ -45,8 +45,8 @@ STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 @functools.lru_cache(maxsize=64)
 def page_policy(body):
     own = " ".join(sorted({"'sha256-" + base64.b64encode(hashlib.sha256(s).digest()).decode() + "'"
-                           for s in re.findall(rb"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", body, re.S)}))
-    return (f"default-src 'self'; script-src 'self' {own}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+                           for s in re.findall(rb"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", body, re.S)})) or "'none'"
+    return (f"default-src 'self'; script-src {own}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
             "connect-src 'self' blob:; font-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
 
 
@@ -3096,8 +3096,14 @@ def page_words():
 
 def repo_page(name):
     words = {f"__{word}__".encode(): text.encode() for word, text in page_words().items()}
-    with open(os.path.join(STATIC, name), "rb") as f:
-        return re.sub(b"|".join(words), lambda m: words[m.group()], f.read())
+    page = re.sub(rb'<script src="/brand/([a-z-]+\.js)"></script>', lambda m: b"<script>" + static_file("brand", m[1].decode()) + b"</script>",
+                  static_file(name))
+    return re.sub(b"|".join(words), lambda m: words[m.group()], page)
+
+
+def static_file(*parts):
+    with open(os.path.join(STATIC, *parts), "rb") as f:
+        return f.read()
 
 
 def network_of(ip):

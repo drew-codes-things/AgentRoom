@@ -61,6 +61,7 @@ class Look(LiveHub):
             scripts = re.search(r"script-src ([^;]*)", policy).group(1)
             self.assertIn("'sha256-", scripts, path)
             self.assertNotIn("unsafe", scripts, path)
+            self.assertEqual([s for s in scripts.split() if not s.startswith("'sha256-")], [], path)
 
     def test_a_script_written_into_a_page_later_is_not_allowed(self):
         page = b"<script>one()</script>"
@@ -121,6 +122,20 @@ class PagesInABrowser(RoomInBrowser):
             }
         """)
         self.assertQuiet()
+
+    def test_a_script_of_a_project_does_not_run_in_the_room(self):
+        project = self.store.q("INSERT INTO projects(title,brief) VALUES('x','x')").lastrowid
+        self.store.q("INSERT INTO files(project_id,path,content) VALUES(?,'x.js','window.stolen = true')", (project,))
+        self.drive("""
+            visit("/room?from=app");
+            await until("the room's own scripts", () => !!room().setSnow && shows("f-login"));
+            check("the file is there", (await fetch(script)).ok);
+            const tag = frame.contentDocument.createElement("script");
+            tag.src = script;
+            const outcome = new Promise(done => { tag.onload = () => done("ran"); tag.onerror = () => done("refused"); });
+            frame.contentDocument.head.append(tag);
+            check("it is refused", await outcome === "refused" && !room().stolen);
+        """, script=f"/site/{project}/{self.room.site_token(project)}/x.js")
 
     def test_the_look_is_loaded_and_the_room_uses_its_font(self):
         self.drive("""

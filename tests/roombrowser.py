@@ -48,6 +48,12 @@ run().then(() => send("/test/result", {}), error => send("/test/result", {error:
 
 
 class DrivenHandler(hub.Handler):
+    def send_header(self, name, value):
+        if name == "Content-Security-Policy":
+            probe = f"script-src http://127.0.0.1:{self.server.server_address[1]}/test/who.js "
+            value = value.replace("script-src 'none'", "script-src ").replace("script-src ", probe, 1)
+        super().send_header(name, value)
+
     def do_GET(self):
         path = self.path.split("?")[0]
         if path == "/test/drive":
