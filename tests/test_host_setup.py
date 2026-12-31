@@ -136,7 +136,7 @@ class Updates(unittest.TestCase):
 
 
 class OnlyGreenCommits(unittest.TestCase):
-    def update(self, *results, branch="main", has_workflow=True, pushes=1, times=1, answers=404, **changes):
+    def update(self, *results, branch="main", has_workflow=True, pushes=1, runs_ever=1, times=1, answers=404, **changes):
         update, sha = load_autoupdate({"AGENT_ROOM_BRANCH": branch}), "a" * 40
         runs = [{"id": n, "head_sha": sha, "event": "push", "conclusion": result, **changes} for n, result in enumerate(results)]
         asked, self.log = [], io.StringIO()
@@ -147,10 +147,15 @@ class OnlyGreenCommits(unittest.TestCase):
                 raise ConnectionError("this far and no further")
             if "/runs?" not in url:
                 return json.dumps({"sha": sha}).encode()
-            self.assertEqual(parse_qs(urlparse(url).query)["branch"], [branch])
+            query = parse_qs(urlparse(url).query)
+            is_about_the_whole_workflow = not {"branch", "event", "head_sha"} & set(query)
+            if not is_about_the_whole_workflow:
+                self.assertEqual(query["branch"], [branch])
             if not has_workflow:
                 raise urllib.error.HTTPError(url, answers, "", {}, io.BytesIO())
-            return json.dumps({"workflow_runs": runs} if "head_sha=" in url else {"workflow_runs": [], "total_count": pushes}).encode()
+            if "head_sha" in query:
+                return json.dumps({"workflow_runs": runs}).encode()
+            return json.dumps({"workflow_runs": [], "total_count": runs_ever if is_about_the_whole_workflow else pushes}).encode()
 
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(update, "STATE", folder), \
                 mock.patch.object(update, "get", get), contextlib.redirect_stdout(self.log):
@@ -184,8 +189,15 @@ class OnlyGreenCommits(unittest.TestCase):
         self.assertFalse(self.update(branch="stable"))
         self.assertTrue(self.update("success", branch="stable"))
 
-    def test_main_with_a_workflow_waits_even_before_its_first_run(self):
+    def test_a_main_whose_workflow_has_never_run_updates_as_before_and_says_so_once(self):
+        self.assertTrue(self.update(pushes=0, runs_ever=0, times=3))
+        self.assertEqual(self.log.getvalue().count("no tests.yml runs for main"), 1)
+
+    def test_a_main_whose_workflow_has_ever_run_waits_for_green(self):
         self.assertFalse(self.update(pushes=0))
+        self.assertFalse(self.update("failure", pushes=0))
+        self.assertTrue(self.update("success", pushes=0))
+        self.assertNotIn("without waiting", self.log.getvalue())
 
     def test_another_answer_than_not_found_is_no_permission(self):
         with self.assertRaises(urllib.error.HTTPError):

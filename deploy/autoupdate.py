@@ -24,12 +24,13 @@ def get(url, timeout=30):
 
 
 def test_runs(query):
-    return json.loads(get(f"https://api.github.com/repos/{REPO}/actions/workflows/tests.yml/runs?branch={BRANCH}&{query}"))
+    return json.loads(get(f"https://api.github.com/repos/{REPO}/actions/workflows/tests.yml/runs?{query}"))
 
 
 def is_tested():
+    which = "" if BRANCH == "main" else f"branch={BRANCH}&event=push&"
     try:
-        return test_runs("event=push&per_page=1")["total_count"] > 0 or BRANCH == "main"
+        return test_runs(f"{which}per_page=1")["total_count"] > 0
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return False
@@ -45,7 +46,7 @@ def say_once_untested():
 
 
 def tests_are_green(sha):
-    runs = test_runs(f"head_sha={sha}")
+    runs = test_runs(f"branch={BRANCH}&head_sha={sha}")
     runs = [r for r in runs["workflow_runs"] if r["head_sha"] == sha and r["event"] in ("push", "workflow_dispatch")]
     return bool(runs) and max(runs, key=lambda r: r["id"])["conclusion"] == "success"
 

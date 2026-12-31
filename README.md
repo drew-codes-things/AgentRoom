@@ -418,7 +418,9 @@ only need the URL and the viewer key.
 `deploy/autoupdate.py` with its service and timer keeps the hub on the newest commit of this repository. It is **not**
 switched on by the installer. It takes a commit only when its tests are green, backs up the running files first and puts
 them back if the new version does not start. Set `AGENT_ROOM_REPO` to follow another repository and `AGENT_ROOM_BRANCH`
-another branch. Where no `tests.yml` runs, it takes every new commit and says so once in the log.
+another branch. Where `tests.yml` is missing or has never run, as in a fork with Actions switched off, it takes every new
+commit and says so once in the log. As soon as the workflow has ever run, only green counts. On a branch other than
+`main`, only runs for pushes to that branch count as having run.
 
 ### Maintenance
 
