@@ -253,8 +253,8 @@ def is_wanted(parts):
 
 def unpack(archive, folder):
     plain = archive + ".tar"
-    expand(archive, plain)
     try:
+        expand(archive, plain)
         with tarfile.open(plain, "r:") as tar:
             for member, parts in checked_members(tar):
                 if member.isreg() and is_wanted(parts[1:]):
@@ -267,7 +267,8 @@ def unpack(archive, folder):
     except OSError as e:
         raise Trouble(f"the version can't be written ({e})") from e
     finally:
-        os.unlink(plain)
+        if os.path.exists(plain):
+            os.unlink(plain)
 
 
 def check_python(folder):
@@ -617,6 +618,7 @@ class Supervisor:
         except Refused as e:
             record.bad[sha] = str(e)
             self.save_if_possible()
+            self.forget_old_versions()
             log(f"{sha[:7]} is not used: {e}. Staying on {short(record.now)}")
 
     def update(self, sha):

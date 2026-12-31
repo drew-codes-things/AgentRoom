@@ -162,6 +162,7 @@ class BrokenVersions(DockerRoom):
         self.until("three more looks", lambda: len(self.github.asked) > asked + 3)
         self.assertEqual(self.github.asked.count("archive"), 1)
         self.assertTrue(self.get("/healthz"))
+        self.assertEqual([os.listdir(os.path.join(self.code, name)) for name in ("versions", "tmp")], [[], []])
 
     def test_code_that_is_not_python_is_refused_once(self):
         self.refused({"city.py": b"def broken(:\n"}, "city.py is not valid Python")
@@ -544,6 +545,19 @@ class Archives(unittest.TestCase):
             self.unpack(packed({"static/big": b"0" * 100_000}))
         with mock.patch.object(self.supervisor, "MAX_FILES", 3), self.assertRaises(self.supervisor.Refused):
             self.unpack(packed({f"static/{n}": b"" for n in range(9)}))
+
+    def test_unpacking_stops_at_the_limit_and_leaves_nothing_behind(self):
+        plain = self.archive + ".tar"
+        with open(self.archive, "wb") as f:
+            f.write(packed({"static/big": b"0" * 1_000_000}))
+        with mock.patch.object(self.supervisor, "MAX_UNPACKED", 100_000):
+            with self.assertRaises(self.supervisor.Refused):
+                self.supervisor.expand(self.archive, plain)
+            self.assertLessEqual(os.path.getsize(plain), 100_000)
+            with self.assertRaises(self.supervisor.Refused):
+                self.supervisor.unpack(self.archive, self.folder)
+        self.assertFalse(os.path.exists(plain))
+        self.assertEqual(os.listdir(self.folder), [])
 
     def test_a_cut_off_or_damaged_download_is_no_verdict_on_the_commit(self):
         whole = packed(room_files())
