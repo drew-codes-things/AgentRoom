@@ -98,6 +98,8 @@ class FakeGitHubHandler(BaseHTTPRequestHandler):
         github, url = self.server.github, urlparse(self.path)
         kind = "archive" if "/tar.gz/" in url.path else "tests" if "/runs" in url.path else "tip"
         github.asked.append(kind)
+        if github.sends_to:
+            return self.answer(302, b"", [("Location", github.sends_to + self.path)])
         if github.is_down:
             self.close_connection = True
             return self.connection.close()
@@ -130,7 +132,7 @@ class FakeGitHub:
     def __init__(self):
         self.tip, self.runs, self.archives, self.asked = "0" * 40, {}, {}, []
         self.is_down = self.is_limited = self.cuts_downloads = False
-        self.unchanged = 0
+        self.unchanged, self.sends_to = 0, ""
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), FakeGitHubHandler)
         self.server.daemon_threads = True
         self.server.github = self
@@ -150,12 +152,12 @@ class FakeGitHub:
         self.tip = sha
         return sha
 
-    def set_tests(self, sha, result, event="push", branch="main"):
+    def set_tests(self, sha, result, event="push", branch="main", head_sha=None):
         if result == "unknown":
             self.runs[sha] = []
             return
         is_done = result != "in_progress"
-        self.runs[sha] = [{"id": 7, "head_sha": sha, "head_branch": branch, "event": event,
+        self.runs[sha] = [{"id": 7, "head_sha": head_sha or sha, "head_branch": branch, "event": event,
                            "status": "completed" if is_done else result, "conclusion": result if is_done else None}]
 
 

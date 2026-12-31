@@ -129,17 +129,27 @@ def seconds_until_allowed(headers):
         return LONGEST_WAIT_SECONDS
 
 
+def address_of(url):
+    parts = urllib.parse.urlsplit(url)
+    return parts.scheme, parts.netloc
+
+
+class OnlyWithinGitHub(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if address_of(newurl) not in (address_of(API), address_of(DOWNLOADS)):
+            fp.close()
+            raise Trouble(f"GitHub sent us to another address ({'://'.join(address_of(newurl))})")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class GitHub:
     def __init__(self):
         self.remembered = {}
+        self.opener = urllib.request.build_opener(OnlyWithinGitHub)
 
     def open(self, url, headers=None):
         request = urllib.request.Request(url, headers={"User-Agent": "agent-room-autoupdate", **(headers or {})})
-        response = urllib.request.urlopen(request, timeout=REQUEST_SECONDS)
-        if urllib.parse.urlparse(response.url).scheme != urllib.parse.urlparse(url).scheme:
-            response.close()
-            raise Trouble("GitHub sent us to an address without https")
-        return response
+        return self.opener.open(request, timeout=REQUEST_SECONDS)
 
     def ask(self, path, accept):
         etag, body = self.remembered.get(path, ("", b""))

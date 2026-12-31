@@ -57,7 +57,7 @@ class NewVersions(DockerRoom):
             self.github.set_tests(sha, result)
             self.until_logged(f"{sha[:7]} is new, but its tests are not green ({result})")
         self.github.set_tests(sha, "success", event="pull_request")
-        self.until_logged("not green (unknown)", times=2)
+        self.until_logged(f"{sha[:7]} is new, but its tests are not green (unknown)", times=2)
         self.assertNotIn("archive", self.github.asked)
         self.github.set_tests(sha, "success")
         self.until("the new front page", self.is_new)
@@ -547,6 +547,39 @@ class CalmQuestions(unittest.TestCase):
         self.github.tip = "a" * 40
         self.assertEqual([self.client.newest_commit(), self.client.newest_commit()], ["a" * 40] * 2)
         self.assertEqual(self.github.unchanged, 1)
+
+    def test_only_a_run_for_this_commit_on_main_counts(self):
+        sha = "a" * 40
+        for event in ("push", "workflow_dispatch"):
+            self.github.set_tests(sha, "success", event=event)
+            self.assertEqual(self.client.tests_of(sha), "success", event)
+        for other in ({"event": "pull_request"}, {"event": "schedule"}, {"branch": "side"}, {"head_sha": "b" * 40}):
+            self.github.set_tests(sha, "success", **other)
+            self.assertEqual(self.client.tests_of(sha), "unknown", other)
+
+    def test_another_host_is_never_asked(self):
+        elsewhere = FakeGitHub()
+        self.addCleanup(elsewhere.close)
+        self.github.sends_to = elsewhere.address
+        with tempfile.TemporaryDirectory() as folder:
+            for question in (self.client.newest_commit, lambda: self.client.download("a" * 40, os.path.join(folder, "a"), lambda: False)):
+                with self.assertRaisesRegex(self.supervisor.Trouble, "sent us to another address"):
+                    question()
+        self.assertEqual(elsewhere.asked, [])
+
+    def test_redirects_stay_on_githubs_own_hosts_over_https(self):
+        module = load_supervisor()
+        request = module.urllib.request.Request("https://api.github.com/repos/a/b")
+
+        def follow(url):
+            return module.OnlyWithinGitHub().redirect_request(request, io.BytesIO(), 302, "", {}, url)
+
+        for url in ("https://api.github.com/repositories/1", "https://codeload.github.com/a/b/tar.gz/c"):
+            self.assertEqual(follow(url).full_url, url)
+        for url in ("http://api.github.com/x", "http://codeload.github.com/x", "https://github.com.example/x", "https://api.github.com.example/x",
+                    "https://api.github.com@example.com/x", "https://api.github.com:444/x", "ftp://api.github.com/x"):
+            with self.subTest(url=url), self.assertRaises(module.Trouble):
+                follow(url)
 
     def test_it_waits_as_long_as_github_asks(self):
         self.github.is_limited = True
