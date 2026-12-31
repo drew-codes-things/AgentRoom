@@ -125,6 +125,19 @@ class PagesInABrowser(RoomInBrowser):
         """, path=made["path"])
         self.assertQuiet()
 
+    def test_the_android_app_can_read_the_connector_file(self):
+        self.drive("""
+            await send("/api/login", {username: "nova", password: "a-long-password"});
+            visit("/room?from=app");
+            await until("the room", inRoom);
+            const file = room().URL.createObjectURL(new (room().Blob)(['{"token": "x"}']));
+            const request = new (room().XMLHttpRequest)();
+            request.open("GET", file, false);
+            request.send();
+            check("the file is readable", request.responseText === '{"token": "x"}');
+        """)
+        self.assertQuiet()
+
     def test_a_picked_theme_replaces_the_look_with_an_empty_console(self):
         self.drive("""
             room().localStorage.setItem("ar-guest", "1");

@@ -47,7 +47,7 @@ def page_policy(body):
     own = " ".join(sorted({"'sha256-" + base64.b64encode(hashlib.sha256(s).digest()).decode() + "'"
                            for s in re.findall(rb"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", body, re.S)}))
     return (f"default-src 'self'; script-src 'self' {own}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
-            "font-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
+            "connect-src 'self' blob:; font-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
 
 
 DEFAULTS = {
