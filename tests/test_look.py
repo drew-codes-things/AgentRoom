@@ -50,6 +50,11 @@ class Look(LiveHub):
             if name.endswith(".html"):
                 self.assertNotRegex(folder_text("static", name), r"<(link|script|img|iframe)[^>]*(href|src)=\"(https?:)?//", name)
 
+    def test_every_page_has_an_icon_so_none_is_asked_for_in_vain(self):
+        for name in os.listdir(os.path.join(ROOT, "static")):
+            if name.endswith(".html"):
+                self.assertIn('<link rel="icon" href="/brand/logo.svg">', folder_text("static", name), name)
+
     def test_every_page_runs_only_its_own_scripts(self):
         for path in PAGES:
             policy = self.fetch(path)[0].getheader("Content-Security-Policy")
