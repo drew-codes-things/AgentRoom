@@ -8,8 +8,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import unittest
+import urllib.error
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -290,6 +292,162 @@ s.Record.save = fails
         self.assertLess(time.monotonic() - began, 10)
         self.assertEqual(self.get("/healthz"), "")
         self.assertTrue(self.lines[-1].endswith("stopped"))
+
+
+class HangingRoom(DockerRoom):
+    def test_a_room_that_hangs_after_an_update_goes_back_to_the_old_code(self):
+        self.start()
+        self.until_up()
+        sha = self.github.commit(NEW_FRONT_PAGE)
+        self.until_logged(f"now on {sha[:7]}")
+        self.write_message("written on the new version")
+        os.kill(self.room_process(), signal.SIGSTOP)
+        self.until_logged("gave no answer 4 times in a row and was stopped")
+        self.until_logged(f"{sha[:7]} keeps stopping: going back to the version in the image")
+        self.until_up()
+        self.assertNotIn("the new front page", self.get("/"))
+        self.assertEqual(self.messages(), ["written on the new version"])
+
+    def test_a_room_that_hangs_is_started_again(self):
+        self.start(AGENT_ROOM_UPDATES="off")
+        self.until_up()
+        time.sleep(1)
+        os.kill(self.room_process(), signal.SIGSTOP)
+        self.until_logged("gave no answer 4 times in a row and was stopped")
+        self.until("the room starts again", lambda: self.starts_of_the_room() == 2)
+        self.until_up()
+
+    def test_a_computer_that_sleeps_restarts_nothing(self):
+        self.start(AGENT_ROOM_UPDATES="off")
+        self.until_up()
+        time.sleep(1)
+        for _ in range(2):
+            os.killpg(self.process.pid, signal.SIGSTOP)
+            time.sleep(4)
+            os.killpg(self.process.pid, signal.SIGCONT)
+            time.sleep(1.5)
+        self.until_up()
+        self.assertNotIn("starting it again", self.log())
+        self.assertEqual(self.starts_of_the_room(), 1)
+
+
+class Watching(unittest.TestCase):
+    def setUp(self):
+        self.module = load_supervisor()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.now, self.hub_is_up = 1000.0, True
+        for patch in (mock.patch.multiple(self.module, CODE=folder.name, STATE=folder.name, is_whole=lambda version: bool(version)),
+                      mock.patch.object(self.module.time, "monotonic", lambda: self.now), mock.patch.dict(os.environ),
+                      mock.patch.object(self.module, "is_alive", side_effect=lambda port: self.hub_is_up),
+                      mock.patch.object(self.module, "start_hub", side_effect=lambda *a: mock.Mock(**{"poll.return_value": None}))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        quiet = contextlib.redirect_stdout(io.StringIO())
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+        self.supervisor = self.new_supervisor()
+        self.supervisor.record.now = {"code": "image", "commit": None, "digest": "old"}
+        self.supervisor.start()
+        self.assertTrue(self.supervisor.accept({"code": "a" * 40, "commit": "a" * 40, "digest": "new"}))
+
+    def new_supervisor(self):
+        supervisor = self.module.Supervisor()
+        supervisor.works_on_a_copy = lambda version: True
+        return supervisor
+
+    def look(self, times=1, is_up=True):
+        self.hub_is_up = is_up
+        for _ in range(times):
+            self.now += self.module.LOOK_SECONDS
+            self.supervisor.watch()
+
+    def fall(self):
+        self.supervisor.room.poll.return_value = 3
+        self.supervisor.watch()
+        self.now += self.module.LONGEST_RESTART_SECONDS
+        self.supervisor.watch()
+
+    def is_on_the_new_version(self):
+        return self.supervisor.record.now["commit"] == "a" * 40
+
+    def test_a_busy_moment_restarts_nothing(self):
+        room = self.supervisor.room
+        for _ in range(20):
+            self.look(self.module.MISSES_BEFORE_RESTART - 1, is_up=False)
+            self.look()
+        room.kill.assert_not_called()
+        self.assertIs(self.supervisor.room, room)
+
+    def test_only_several_misses_over_a_minute_are_a_hang(self):
+        room = self.supervisor.room
+        self.assertGreaterEqual((self.module.MISSES_BEFORE_RESTART - 1) * self.module.LOOK_SECONDS, 60)
+        self.look(self.module.MISSES_BEFORE_RESTART, is_up=False)
+        room.kill.assert_called_once()
+        self.assertFalse(self.is_on_the_new_version())
+
+    def test_a_hang_long_after_the_update_is_one_fall(self):
+        self.now += self.module.FRESH_SECONDS
+        self.look()
+        self.look(self.module.MISSES_BEFORE_RESTART, is_up=False)
+        self.assertTrue(self.is_on_the_new_version())
+        self.assertEqual(self.supervisor.record.proving["falls"], 1)
+
+    def test_a_slow_first_start_gets_more_time(self):
+        self.fall()
+        room = self.supervisor.room
+        self.look(self.module.MISSES_BEFORE_THE_FIRST_ANSWER - 1, is_up=False)
+        room.kill.assert_not_called()
+        self.look(is_up=False)
+        room.kill.assert_called_once()
+
+    def test_nobody_looks_during_a_switch(self):
+        self.module.is_alive.reset_mock()
+        with self.supervisor.switching:
+            looking = threading.Thread(target=self.look, args=(50, False))
+            looking.start()
+            looking.join()
+        self.module.is_alive.assert_not_called()
+
+    def test_falls_hours_apart_lead_back_even_over_a_restart_of_the_container(self):
+        for _ in range(2):
+            self.look(2000)
+            self.fall()
+        self.assertTrue(self.is_on_the_new_version())
+        self.supervisor = self.new_supervisor()
+        self.supervisor.start()
+        self.look(2000)
+        self.fall()
+        self.assertFalse(self.is_on_the_new_version())
+        self.assertEqual(self.supervisor.record.bad, {"a" * 40: "it kept stopping"})
+
+    def test_a_version_that_ran_for_a_day_has_proven_itself(self):
+        self.fall()
+        self.look(24 * 3600 // self.module.LOOK_SECONDS)
+        for _ in range(5):
+            self.look(2000)
+            self.fall()
+        self.assertTrue(self.is_on_the_new_version())
+        self.assertIsNone(self.new_supervisor().record.proving)
+
+    def test_notes_from_before_this_count_are_still_read(self):
+        path = os.path.join(self.module.CODE, "record.json")
+        with open(path, encoding="utf-8") as f:
+            saved = json.load(f)
+        del saved["proving"]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(saved, f)
+        self.assertEqual(self.new_supervisor().record.now["commit"], "a" * 40)
+
+
+class SignsOfLife(unittest.TestCase):
+    def test_a_refusal_is_an_answer_and_silence_is_none(self):
+        module = load_supervisor()
+        busy = urllib.error.HTTPError("http://127.0.0.1/healthz", 429, "too many", {}, io.BytesIO(b"{}"))
+        for happens, expected in ((busy, True), (TimeoutError(), False), (ConnectionRefusedError(), False)):
+            with mock.patch.object(module.LOCAL, "open", side_effect=happens) as opened:
+                self.assertEqual(module.is_alive(1), expected)
+            self.assertLessEqual(opened.call_args.kwargs["timeout"], 5)
 
 
 class Choices(DockerRoom):

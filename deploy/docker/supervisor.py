@@ -42,6 +42,13 @@ MOST_PATIENCE_SECONDS = 2 * 3600
 FALL_WINDOW_SECONDS = 600
 FALLS_BEFORE_GOING_BACK = 3
 LONGEST_RESTART_SECONDS = 60
+LOOK_SECONDS = 10
+LOOK_LIMIT_SECONDS = 5
+MISSES_BEFORE_RESTART = 8
+MISSES_BEFORE_THE_FIRST_ANSWER = 60
+FRESH_SECONDS = 1800
+ANSWERS_THAT_PROVE_A_VERSION = 24 * 3600 // LOOK_SECONDS
+ANSWERS_BETWEEN_NOTES = 3600 // LOOK_SECONDS
 INTERRUPTIONS_BEFORE_GIVING_UP = 2
 MOST_BAD_REMEMBERED = 20
 
@@ -98,6 +105,17 @@ def answers(port, path="/healthz"):
     try:
         with LOCAL.open(f"http://127.0.0.1:{port}{path}", timeout=5) as r:
             return r.status == 200
+    except (OSError, http.client.HTTPException):
+        return False
+
+
+def is_alive(port):
+    try:
+        with LOCAL.open(f"http://127.0.0.1:{port}/healthz", timeout=LOOK_LIMIT_SECONDS):
+            return True
+    except urllib.error.HTTPError as e:
+        e.close()
+        return True
     except (OSError, http.client.HTTPException):
         return False
 
@@ -306,26 +324,28 @@ def write_safely(path, text):
 class Record:
     def __init__(self):
         self.path = os.path.join(CODE, "record.json")
-        self.now = self.before = self.trying = self.shipped = None
+        self.now = self.before = self.trying = self.shipped = self.proving = None
+        self.writing = threading.Lock()
         self.bad = {}
         try:
             with open(self.path, encoding="utf-8") as f:
                 saved = json.load(f)
             self.now, self.before, self.trying = saved["now"], saved["before"], saved["trying"]
-            self.shipped, self.bad = saved["shipped"], saved["bad"]
+            self.shipped, self.bad, self.proving = saved["shipped"], saved["bad"], saved.get("proving")
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError) as e:
             log(f"the notes about versions can't be read ({e}): starting with the version in the image")
 
     def save(self):
-        self.bad = dict(list(self.bad.items())[-MOST_BAD_REMEMBERED:])
-        values = {name: getattr(self, name) for name in ("now", "before", "trying", "shipped", "bad")}
-        with open(self.path + ".new", "w", encoding="utf-8") as f:
-            json.dump(values, f, indent=1)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(self.path + ".new", self.path)
+        with self.writing:
+            self.bad = dict(list(self.bad.items())[-MOST_BAD_REMEMBERED:])
+            values = {name: getattr(self, name) for name in ("now", "before", "trying", "shipped", "bad", "proving")}
+            write_safely(self.path + ".new", json.dumps(values, indent=1))
+            os.replace(self.path + ".new", self.path)
+
+    def start_proving(self):
+        self.proving = {"falls": 0, "answers": 0}
 
 
 def folder_of(version):
@@ -363,6 +383,9 @@ class Supervisor:
         self.room = None
         self.falls = collections.deque()
         self.restart_at = 0
+        self.look_at = 0
+        self.misses, self.has_answered = 0, False
+        self.updated_at = None
         self.interrupted = None
         self.last_message = ""
         self.copies = os.path.join(STATE, "before-update")
@@ -440,6 +463,7 @@ class Supervisor:
             return log(f"the image is new, but its version could not be tried: {e}. Staying on {short(self.record.now)}")
         log("the image is new: using the version in it")
         self.record.before, self.record.now = self.record.now if self.record.now["code"] != IMAGE else None, shipped
+        self.record.start_proving()
 
     def undo_interrupted_update(self):
         trying, self.record.trying = self.record.trying, None
@@ -478,27 +502,63 @@ class Supervisor:
 
     def start(self):
         self.room = start_hub(folder_of(self.record.now), STATE, HOST, PORT)
+        self.look_from_now_on(has_answered=False)
+
+    def look_from_now_on(self, has_answered):
+        self.misses, self.has_answered = 0, has_answered
+        self.look_at = time.monotonic() + LOOK_SECONDS
 
     def watch(self):
         if not self.switching.acquire(blocking=False):
             return
         try:
             if self.room and self.room.poll() is not None:
-                self.note_fall()
+                self.note_fall(f"stopped by itself (code {self.room.returncode})")
             elif not self.room and time.monotonic() >= self.restart_at:
                 self.start()
+            elif self.room and time.monotonic() >= self.look_at:
+                self.look()
         finally:
             self.switching.release()
 
-    def note_fall(self):
-        now = time.monotonic()
+    def look(self):
+        is_up = is_alive(PORT)
+        self.look_at = time.monotonic() + LOOK_SECONDS
+        if is_up:
+            self.misses, self.has_answered = 0, True
+            return self.note_answer()
+        self.misses += 1
+        if self.misses < (MISSES_BEFORE_RESTART if self.has_answered else MISSES_BEFORE_THE_FIRST_ANSWER):
+            return
+        self.room.kill()
+        self.room.wait()
+        is_fresh = self.updated_at is not None and time.monotonic() - self.updated_at < FRESH_SECONDS
+        self.note_fall(f"gave no answer {self.misses} times in a row and was stopped", is_enough=is_fresh)
+
+    def note_answer(self):
+        proving = self.record.proving
+        if not proving:
+            return
+        proving["answers"] += 1
+        if proving["answers"] >= ANSWERS_THAT_PROVE_A_VERSION:
+            self.record.proving = None
+        if proving["answers"] % ANSWERS_BETWEEN_NOTES == 0 or not self.record.proving:
+            self.save_if_possible()
+
+    def note_fall(self, what, is_enough=False):
+        now, proving = time.monotonic(), self.record.proving
         self.falls.append(now)
         while now - self.falls[0] > FALL_WINDOW_SECONDS:
             self.falls.popleft()
         wait = min(LONGEST_RESTART_SECONDS, 2 ** (len(self.falls) - 1))
-        log(f"the room stopped by itself (code {self.room.returncode}): starting it again in {wait} s")
+        log(f"the room {what}: starting it again in {wait} s")
         self.room, self.restart_at = None, now + wait
-        if len(self.falls) >= FALLS_BEFORE_GOING_BACK and self.record.before:
+        falls = len(self.falls)
+        if proving:
+            proving["falls"], proving["answers"] = proving["falls"] + 1, 0
+            falls = max(falls, proving["falls"])
+            self.save_if_possible()
+        if self.record.before and (is_enough or falls >= FALLS_BEFORE_GOING_BACK):
             self.go_back_after_falls()
 
     def go_back_after_falls(self):
@@ -512,10 +572,10 @@ class Supervisor:
         log(f"{short(fallen)} keeps stopping: going back to {short(record.before)}. The databases stay as they are, so nothing is lost")
         if fallen["commit"]:
             record.bad[fallen["commit"]] = "it kept stopping"
-        record.now, record.before = record.before, None
+        record.now, record.before, record.proving = record.before, None, None
         self.save_if_possible()
         self.falls.clear()
-        self.restart_at = 0
+        self.restart_at, self.updated_at = 0, None
 
     def is_project_being_written(self):
         try:
@@ -605,15 +665,18 @@ class Supervisor:
         self.forget_old_versions()
 
     def accept(self, version):
-        record, was = self.record, (self.record.now, self.record.before)
+        record, was = self.record, (self.record.now, self.record.before, self.record.proving)
         record.before, record.now, record.trying = record.now, version, None
+        record.start_proving()
         try:
             record.save()
         except OSError as e:
             log(f"the notes about versions can't be written ({e})")
-            record.now, record.before = was
+            record.now, record.before, record.proving = was
             return False
         self.falls.clear()
+        self.updated_at = time.monotonic()
+        self.look_from_now_on(has_answered=True)
         return True
 
     def take_back(self, sha, reason):

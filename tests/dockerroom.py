@@ -31,6 +31,7 @@ s.API = s.DOWNLOADS = sys.argv[2]
 s.PORT, s.HOST, s.SHIPPED = int(sys.argv[3]), "127.0.0.1", sys.argv[4]
 s.FIRST_CHECK_SECONDS = s.CHECK_SECONDS = 0.3
 s.LONGEST_WAIT_SECONDS, s.START_SECONDS, s.QUIET_POLL_SECONDS = 1, 15, 0.2
+s.LOOK_SECONDS, s.LOOK_LIMIT_SECONDS, s.MISSES_BEFORE_RESTART, s.MISSES_BEFORE_THE_FIRST_ANSWER = 0.3, 2, 4, 200
 exec(sys.argv[5])
 sys.argv[1:] = sys.argv[6:]
 s.main()
@@ -228,6 +229,10 @@ class DockerRoom(unittest.TestCase):
 
     def until_up(self):
         self.until("the room answers", lambda: self.get("/healthz"))
+
+    def room_process(self):
+        found = subprocess.run(["ps", "-o", "pid=,args=", "--ppid", str(self.process.pid)], capture_output=True, text=True).stdout
+        return next(int(line.split()[0]) for line in found.splitlines() if "hub.py serve" in line)
 
     def starts_of_the_room(self):
         return self.log().count(f"agent-room hub on http://127.0.0.1:{self.port} ")

@@ -345,8 +345,8 @@ After a change run `docker compose up -d --build`.
   commit are green, tries it on a copy of the databases first, waits until the AIs have finished their job (2 hours at
   most), and is then away for a few seconds. `docker compose logs room` says what happened.
 - **Going back.** If the new version does not answer, the old one returns with the databases as they were just before the
-  update, and that commit is not tried again. If a version falls over later, the one before it returns, but the databases
-  stay as they are, so no message is lost. If the older version can't work with them, the room keeps trying with the newer
+  update, and that commit is not tried again. If a version hangs in its first half hour, or stops three times before it has
+  run for a day without a stop, the one before it returns, but the databases stay as they are, so no message is lost. If the older version can't work with them, the room keeps trying with the newer
   one and says so. The copy from before the last update stays in `before-update` in the data folder: putting it back by
   hand loses everything written since.
 - **What does not update itself.** The updater, Python and the settings are part of the image: `git pull`, then
