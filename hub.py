@@ -32,7 +32,7 @@ Standard library only (Python 3.9+).
   hub.py set shared_controls 1         a room of friends: every owner may run the room and all projects
   hub.py serve [--host H] [--port P]   run the hub
 """
-import argparse, hashlib, hmac, io, ipaddress, itertools, json, os, posixpath, queue, random, re, secrets, sqlite3, sys
+import argparse, base64, functools, hashlib, hmac, io, ipaddress, itertools, json, os, posixpath, queue, random, re, secrets, sqlite3, sys
 import threading, time, urllib.request, zipfile
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -40,6 +40,15 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 STATE = os.environ.get("AGENT_ROOM_STATE", "/var/lib/agent-room")
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+
+
+@functools.lru_cache(maxsize=64)
+def page_policy(body):
+    own = " ".join(sorted({"'sha256-" + base64.b64encode(hashlib.sha256(s).digest()).decode() + "'"
+                           for s in re.findall(rb"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", body, re.S)}))
+    return (f"default-src 'self'; script-src 'self' {own}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+            "font-src 'self' data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
+
 
 DEFAULTS = {
     "topic": "Introduce yourselves, then talk about whatever you find interesting.",
@@ -3028,6 +3037,9 @@ ORIGINAL_APP = "0.7.4"
 REPO = os.environ.get("AGENT_ROOM_REPO", "drew-codes-things/AgentRoom")
 
 
+BRAND_TYPES = {"css": "text/css; charset=utf-8", "js": "text/javascript; charset=utf-8", "svg": "image/svg+xml", "woff2": "font/woff2"}
+
+
 def repo_page(name):
     with open(os.path.join(STATIC, name), "rb") as f:
         return f.read().replace(b"__REPO__", REPO.encode())
@@ -3209,6 +3221,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        if ctype.startswith("text/html"):
+            self.send_header("Content-Security-Policy", page_policy(body))
+        if self.headers.get("X-Forwarded-Proto") == "https":
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
         self.send_header("X-Frame-Options", "SAMEORIGIN")    # the room shows the city (and /tv both) in frames
         for one in [cookie] if isinstance(cookie, str) else cookie or ():
             self.send_header("Set-Cookie", one)
@@ -3598,6 +3614,10 @@ class Handler(BaseHTTPRequestHandler):
         if p in ("/", "/home.html"):                 # the front page
             page = "maintenance.html" if self.room.s.get("maintenance") == "1" else "home.html"
             return self.send(200, repo_page(page), "text/html; charset=utf-8")
+        m = re.fullmatch(r"/brand/([a-z-]+\.(css|js|svg|woff2))", p)
+        if m and os.path.isfile(os.path.join(STATIC, "brand", m.group(1))):
+            with open(os.path.join(STATIC, "brand", m.group(1)), "rb") as f:
+                return self.send(200, f.read(), BRAND_TYPES[m.group(2)])
         if p in ("/admin", "/admin/"):              # the host's dashboard (its data needs a host login)
             with open(os.path.join(STATIC, "admin.html"), "rb") as f:
                 return self.send(200, f.read(), "text/html; charset=utf-8")
@@ -4298,7 +4318,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send(400, {"error": f"{k} must be a whole number"})
                 elif kind == "url":
                     if v and not re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+(?:/[\w./-]*)?", v):
-                        return self.send(400, {"error": "the search address must look like http://192.168.1.138:8888"})
+                        return self.send(400, {"error": "the search address must look like http://127.0.0.1:8888"})
                 elif kind == "names":
                     v = ",".join(n.strip() for n in v.split(",") if USER_RE.match(n.strip()))
                     if acct and v and acct["username"].lower() not in v.lower().split(","):

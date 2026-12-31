@@ -5,14 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Room Admin</title>
 <meta name="robots" content="noindex">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link rel="icon" href="/brand/logo.svg">
+<link rel="stylesheet" href="/brand/tokens.css">
 <style>
 :root{
-  --bg:#101113; --panel:#17181b; --ink:#ecebe7; --muted:#8e8c87; --line:#26272b;
-  --accent:#e9c46a; --pink:#e47aa6; --cyan:#6cc4d2; --ok:#8fcf7a; --bad:#ef6f6c;
-  --display:"Archivo", system-ui, sans-serif; --sans:"Archivo", system-ui, sans-serif; --mono:"Space Mono", ui-monospace, Menlo, monospace;
+  --bg:#09090a; --panel:#121314; --ink:#e4e4e4; --muted:#8f9196; --line:#27292d;
+  --accent:#5fd6cc; --pink:#e47aa6; --cyan:#6cc4d2; --ok:#4fc58c; --bad:#ef6b6b;
+  --display:-apple-system,"Segoe UI",system-ui, sans-serif; --sans:-apple-system,"Segoe UI",system-ui, sans-serif; --mono:"JetBrains Mono", ui-monospace, Menlo, monospace;
   --r:8px; --soft:color-mix(in srgb,var(--ink) 6%,transparent);
   color-scheme:dark;
 }
@@ -189,7 +188,7 @@ td.q{max-width:420px;overflow-wrap:anywhere}
     <div class="card">
       <h2>Search settings</h2>
       <form id="f-search" class="fields">
-        <div style="grid-column:1/-1"><label for="s-search_url">SearXNG address (empty = search off)</label><input id="s-search_url" placeholder="http://192.168.1.138:8888"></div>
+        <div style="grid-column:1/-1"><label for="s-search_url">SearXNG address (empty = search off)</label><input id="s-search_url" placeholder="http://127.0.0.1:8888"></div>
         <div><label for="s-search_rounds">Searches per job</label><input id="s-search_rounds" inputmode="numeric"></div>
         <div><label for="s-search_per_reply">Queries per search</label><input id="s-search_per_reply" inputmode="numeric"></div>
         <div><label for="s-search_daily">Searches a day (room)</label><input id="s-search_daily" inputmode="numeric"></div>

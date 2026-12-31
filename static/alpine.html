@@ -4,12 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Alpine test bench</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link rel="icon" href="/brand/logo.svg">
+<link rel="stylesheet" href="/brand/tokens.css">
 <style>
-:root{color-scheme:dark;--bg:#101113;--panel:#17181b;--soft:#1f2024;--ink:#ecebe7;--muted:#8e8c87;--line:#26272b;--accent:#e9c46a;--pink:#e47aa6;--cyan:#6cc4d2;--ok:#8fcf7a;--bad:#ef6f6c;
-  --sans:"Archivo",system-ui,sans-serif;--mono:"Space Mono",ui-monospace,Menlo,monospace;--r:8px}
+:root{color-scheme:dark;--bg:#09090a;--panel:#121314;--soft:#1f2024;--ink:#e4e4e4;--muted:#8f9196;--line:#27292d;--accent:#5fd6cc;--pink:#e47aa6;--cyan:#6cc4d2;--ok:#4fc58c;--bad:#ef6b6b;
+  --sans:-apple-system,"Segoe UI",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace;--r:8px}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{height:100%;margin:0}
@@ -274,9 +273,9 @@ function card(x, y, w, h, label, sub, tone, a = 1) {
   rr(x, y, w, h, 6); cx.fillStyle = "#1c1e22"; cx.fill(); cx.shadowColor = "transparent";
   cx.strokeStyle = tone; cx.lineWidth = 1; rr(x + .5, y + .5, w - 1, h - 1, 6); cx.stroke();
   cx.fillStyle = tone; cx.fillRect(x, y + 6, 3, h - 12);
-  cx.fillStyle = "#ecebe7"; cx.font = `600 ${Math.round(h * .3)}px Archivo, sans-serif`; cx.textBaseline = "middle";
+  cx.fillStyle = "#e4e4e4"; cx.font = `600 ${Math.round(h * .3)}px system-ui, sans-serif`; cx.textBaseline = "middle";
   cx.fillText(label, x + 10, y + h * .36, w - 16);
-  if (sub) { cx.fillStyle = "#8e8c87"; cx.font = `500 ${Math.round(h * .24)}px Archivo, sans-serif`; cx.fillText(sub, x + 10, y + h * .7, w - 16); }
+  if (sub) { cx.fillStyle = "#8f9196"; cx.font = `500 ${Math.round(h * .24)}px system-ui, sans-serif`; cx.fillText(sub, x + 10, y + h * .7, w - 16); }
   cx.restore();
 }
 function layout() {
@@ -309,7 +308,7 @@ function board(L, t, state) {
   for (let i = 0; i < 20; i++) for (let j = 0; j < 2; j++) { cx.fillStyle = "#15171a"; cx.fillRect(bx + bw * .1 + i * bw * .029, by + 6 * s + j * 7 * s, 5.5 * s, 5.5 * s); cx.fillStyle = "#c9a85a"; cx.fillRect(bx + bw * .1 + i * bw * .029 + 1.8 * s, by + 6 * s + j * 7 * s + 1.8 * s, 2 * s, 2 * s); }
   // SoC and RAM
   rr(bx + bw * .3, by + bh * .38, bw * .2, bw * .2, 3 * s); cx.fillStyle = "#2a2d31"; cx.fill();
-  cx.fillStyle = "#8e8c87"; cx.font = `700 ${9 * s}px "Space Mono", monospace`; cx.textAlign = "center"; cx.fillText("ALPINE", bx + bw * .4, by + bh * .38 + bw * .1 + 3 * s); cx.textAlign = "left";
+  cx.fillStyle = "#8f9196"; cx.font = `700 ${9 * s}px "JetBrains Mono", monospace`; cx.textAlign = "center"; cx.fillText("ALPINE", bx + bw * .4, by + bh * .38 + bw * .1 + 3 * s); cx.textAlign = "left";
   rr(bx + bw * .3, by + bh * .78, bw * .2, bh * .1, 2 * s); cx.fillStyle = "#24272b"; cx.fill();
   // USB and ethernet on the right edge
   for (const [yy, hh] of [[.08, .22], [.36, .22], [.66, .26]]) { rr(bx + bw * .8, by + bh * yy, bw * .23, bh * hh, 2 * s); cx.fillStyle = yy > .6 ? "#9aa0a6" : "#b9bec4"; cx.fill(); cx.fillStyle = "#3a3d42"; cx.fillRect(bx + bw * .83, by + bh * (yy + hh * .3), bw * .17, bh * hh * .4); }
@@ -327,7 +326,7 @@ function tray(x, y, w, h, n, tone, label, s) {
   cx.strokeStyle = tone.replace("1)", ".35)"); cx.setLineDash([4 * s, 4 * s]); cx.stroke(); cx.setLineDash([]);
   const shown = Math.min(n, 10);
   for (let i = 0; i < shown; i++) { rr(x + 10 * s, y + h - 14 * s - i * 6 * s, w - 20 * s, 9 * s, 3 * s); cx.fillStyle = tone.replace("1)", (.25 + .06 * i).toFixed(2) + ")"); cx.fill(); }
-  cx.fillStyle = tone; cx.font = `600 ${12 * s}px Archivo, sans-serif`; cx.textAlign = "center";
+  cx.fillStyle = tone; cx.font = `600 ${12 * s}px system-ui, sans-serif`; cx.textAlign = "center";
   cx.fillText(`${label} · ${n}`, x + w / 2, y - 9 * s); cx.textAlign = "left";
 }
 function frame(t) {
@@ -350,7 +349,7 @@ function frame(t) {
   board(L, t, state);
   // inbox: what's waiting
   const q = bench.queued || [], ix = bx - 160 * s - cw * .3;
-  cx.fillStyle = "#8e8c87"; cx.font = `600 ${12 * s}px Archivo, sans-serif`; cx.fillText(`Handed in · ${q.length}`, ix, by - 9 * s);
+  cx.fillStyle = "#8f9196"; cx.font = `600 ${12 * s}px system-ui, sans-serif`; cx.fillText(`Handed in · ${q.length}`, ix, by - 9 * s);
   q.slice(0, 4).forEach((r, i) => card(ix, by + i * (ch + 8 * s), cw, ch, `Task ${r.task_seq}`, r.author, "rgba(233,196,106,.8)", 1 - i * .15));
   if (!q.length) { rr(ix, by, cw, ch, 6); cx.strokeStyle = "rgba(255,255,255,.07)"; cx.setLineDash([4, 4]); cx.stroke(); cx.setLineDash([]); }
   // the run on the board
@@ -380,9 +379,9 @@ function frame(t) {
   }
   if (state === "off") {
     cx.fillStyle = "rgba(10,10,14,.35)"; cx.fillRect(0, 0, W, H);
-    cx.fillStyle = "#ecebe7"; cx.font = `600 ${16 * s}px Archivo, sans-serif`; cx.textAlign = "center";
+    cx.fillStyle = "#e4e4e4"; cx.font = `600 ${16 * s}px system-ui, sans-serif`; cx.textAlign = "center";
     cx.fillText(r ? "The test bench is offline" : "No test bench connected yet", W / 2, by + bh + 46 * s);
-    cx.fillStyle = "#8e8c87"; cx.font = `400 ${12.5 * s}px Archivo, sans-serif`;
+    cx.fillStyle = "#8f9196"; cx.font = `400 ${12.5 * s}px system-ui, sans-serif`;
     cx.fillText("Handed-in code is reviewed without being run until it's back.", W / 2, by + bh + 66 * s); cx.textAlign = "left";
   }
   requestAnimationFrame(frame);

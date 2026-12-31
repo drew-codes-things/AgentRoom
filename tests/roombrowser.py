@@ -31,6 +31,14 @@ const send = (path, body) => fetch(path, {method: "POST", headers: {"Content-Typ
 const visit = path => { frame.src = path; };
 const openLink = fragment => { room().location.hash = fragment; };
 const inRoom = () => frame.contentDocument.body.classList.contains("inroom") && shows("chatview");
+const signedInAs = () => {
+  if (room().signedInAs) return room().signedInAs();
+  if (frame.contentDocument.readyState !== "complete") return null;
+  const probe = frame.contentDocument.createElement("script");
+  probe.src = "/test/who.js";
+  frame.contentDocument.head.append(probe);
+  return null;
+};
 const failWith = status => send("/test/fail", {status});
 async function run() {
 SCENARIO
@@ -44,6 +52,8 @@ class DrivenHandler(hub.Handler):
         path = self.path.split("?")[0]
         if path == "/test/drive":
             return self.send(200, self.server.driver.encode(), "text/html; charset=utf-8")
+        if path == "/test/who.js":
+            return self.send(200, b"window.signedInAs = () => me && me.username;", "text/javascript; charset=utf-8")
         if path == "/api/state" and self.server.failing:
             return self.fail(self.server.failing)
         return super().do_GET()
@@ -85,15 +95,17 @@ class RoomInBrowser(LiveHub):
     def drive(self, scenario, **values):
         constants = "".join(f"const {name} = {json.dumps(value)};\n" for name, value in values.items())
         self.server.driver = DRIVER.replace("SCENARIO", constants + scenario)
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile, tempfile.TemporaryFile("w+") as log:
             browser = subprocess.Popen(
                 [CHROME, "--headless=new", "--mute-audio", "--no-first-run", "--disable-background-networking", "--disable-gpu",
-                 "--password-store=basic", f"--user-data-dir={profile}", f"http://127.0.0.1:{self.port}/test/drive"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                 "--password-store=basic", "--enable-logging=stderr", f"--user-data-dir={profile}", f"http://127.0.0.1:{self.port}/test/drive"],
+                stdout=subprocess.DEVNULL, stderr=log, start_new_session=True)
             try:
                 has_answered = self.server.answered.wait(ANSWER_SECONDS)
             finally:
                 os.killpg(browser.pid, signal.SIGKILL)
                 browser.wait()
+                log.seek(0)
+                self.console = [line.strip() for line in log if ":CONSOLE:" in line]
         self.assertTrue(has_answered, "the browser gave no answer")
         self.assertEqual(self.server.result, {})

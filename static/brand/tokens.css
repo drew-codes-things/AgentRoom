@@ -1,0 +1,22 @@
+@font-face { font-family: "Fraunces"; src: url(fraunces.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url(jetbrains-mono.woff2) format("woff2"); font-weight: 100 800; font-display: swap; }
+:root {
+  color-scheme: dark;
+  --bg: #09090a; --panel: #121314; --raised: #1c1d20; --line: #27292d;
+  --text: #e4e4e4; --muted: #8f9196;
+  --accent-base: #14a39a; --accent: #14a39a; --accent-strong: #0b7a73; --accent-text: #5fd6cc; --accent-ink: #ffffff;
+  --ok: #4fc58c; --warn: #e0a83e; --bad: #ef6b6b;
+  --r-sm: 8px; --r: 12px; --r-lg: 20px;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, Roboto, sans-serif;
+  --heading: "Fraunces", Georgia, serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-dark]) {
+    color-scheme: light;
+    --bg: #f5f4f1; --panel: #ffffff; --raised: #eeede8; --line: #e0ded8;
+    --text: #17181b; --muted: #5c6069;
+    --accent-text: #0b7a73;
+    --ok: #1b7a4b; --warn: #855800; --bad: #b3322c;
+  }
+}

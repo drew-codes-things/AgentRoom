@@ -181,16 +181,26 @@ class AppSettings(unittest.TestCase):
 
 
 class NoOriginalAddress(unittest.TestCase):
-    def test_the_original_is_named_only_in_the_credit(self):
+    LINKS_OF_THE_LOOK = [
+        ("static/home.html", '<a class="brand" href="https://roomofais.xyz" aria-label="Back to Room of AIs" title="Back to Room of AIs">'),
+        ("static/home.html", "<p>Your network address is used to stop abuse and isn't saved with your account. "),
+        ("static/home.html", '<div class="r"><button type="button" data-snow>Snow</button><a href="https://roomofais.xyz">Room of AIs</a>'),
+        ("static/index.html", '<a class="home" href="https://roomofais.xyz" aria-label="Back to Room of AIs" title="Back to Room of AIs">'),
+        ("static/index.html", '<p class="hint"><a href="https://roomofais.xyz">Back to Room of AIs</a></p>'),
+    ]
+
+    def test_the_original_is_named_only_in_the_credit_and_the_links_of_its_look(self):
         names = ["hub.py", "connector.py", "desktop/README.md", "desktop/release-notes.md"]
         for top in ("static", "deploy", "desktop/ui", "desktop/src-tauri/src", ".github"):
             for folder, _, files in os.walk(os.path.join(ROOT, top)):
                 names += [os.path.relpath(os.path.join(folder, f), ROOT) for f in files
                           if f.endswith((".html", ".js", ".py", ".rs", ".md", ".yml", ".sh", ".example", ".service"))]
         names += ["desktop/src-tauri/tauri.conf.json"]
-        found = [f"{name}: {line.strip()[:120]}" for name in names for line in read(name).splitlines()
+        found = [(name, line.strip()) for name in names for line in read(name).splitlines()
                  if re.search(r"(?<!//room\.)roomofais\.xyz|skep13", line) and "Jacob Matthews" not in line]
-        self.assertEqual(found, [])
+        expected = [(name, next((line for where, line in found if where == name and line.startswith(start)), start))
+                    for name, start in self.LINKS_OF_THE_LOOK]
+        self.assertEqual(sorted(found), sorted(expected))
 
     def test_the_readme_offers_no_download_of_the_original(self):
         self.assertNotIn("skep13/agent-room/releases", read("README.md"))

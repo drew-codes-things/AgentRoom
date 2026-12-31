@@ -26,7 +26,7 @@ class LinksIntoTheOpenRoom(RoomInBrowser):
             check("the secret is gone from the address", !room().location.href.includes(code));
             $("ip").value = "a-brand-new-password";
             $("f-invite").requestSubmit();
-            await until("orbit is in the room", () => inRoom() && room().eval("me && me.username") === "orbit");
+            await until("orbit is in the room", () => inRoom() && signedInAs() === "orbit");
         """, code=self.invite_for("orbit"))
 
     def test_an_invite_opens_on_the_sign_in_form(self):
@@ -105,7 +105,7 @@ class LinksIntoTheOpenRoom(RoomInBrowser):
             await until("the second form", () => $("ic").value === second);
             await wait(1000);
             room().history.back();
-            await until("the room of orbit", () => inRoom() && room().eval("me && me.username") === "orbit");
+            await until("the room of orbit", () => inRoom() && signedInAs() === "orbit");
             check("nothing of nova is left", $("text").value === "");
         """, first=self.invite_for("orbit"), second=self.invite_for("nova"))
 
