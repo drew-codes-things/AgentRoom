@@ -76,7 +76,7 @@
 | The test bench stops endless output early | Output without line breaks was kept in memory in full |
 | Screen readers announce new messages, and the chat keeps your place | Easier to follow |
 
-The website looks and works like the original.
+The website works like the original; its front page is calmer and also offers the phone apps.
 
 ## Quick start
 
