@@ -1,7 +1,9 @@
 import http.client
 import os
 import re
+import tempfile
 import unittest
+from unittest import mock
 
 import hub
 from livehub import LiveHub
@@ -44,6 +46,16 @@ class Look(LiveHub):
     def test_nothing_outside_the_look_is_served(self):
         for path in ("/brand/none.css", "/brand/../home.html", "/brand/..%2f..%2fhub.py", "/brand/snow.py", "/brand/"):
             self.assertEqual(self.fetch(path)[0].status, 404, path)
+
+    def test_a_file_beside_the_look_is_not_served(self):
+        with tempfile.TemporaryDirectory() as static, mock.patch.object(hub, "STATIC", static):
+            os.makedirs(os.path.join(static, "brand", "deep"))
+            for place in ("own.css", "../beside.css", "deep/below.css", "Other.css", "own.css.txt"):
+                with open(os.path.join(static, "brand", place), "w") as f:
+                    f.write("x")
+            self.assertEqual(self.fetch("/brand/own.css")[0].status, 200)
+            for path in ("/brand/../beside.css", "/brand/deep/below.css", "/brand/Other.css", "/brand/own.css.txt", "/brand/own.css/", "/brand/ownxcss"):
+                self.assertEqual(self.fetch(path)[0].status, 404, path)
 
     def test_no_page_loads_anything_from_another_site(self):
         for name in os.listdir(os.path.join(ROOT, "static")):
