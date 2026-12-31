@@ -1,5 +1,10 @@
 name: agent-room
 
+x-who-may-reach-the-port: >-
+  Leave the port on 127.0.0.1 and put a proxy on this machine in front of it.
+  The room believes a visitor's address only from the proxy named in AGENT_ROOM_TRUSTED_PROXIES.
+  Docker can make visitors from outside look like that proxy, so on a wider AGENT_ROOM_BIND anybody could claim any address.
+
 services:
   room:
     build:

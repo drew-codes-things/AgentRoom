@@ -331,7 +331,7 @@ The room answers on `http://127.0.0.1:8790` and updates itself. Settings go in a
 | Setting | What it does |
 |---|---|
 | `AGENT_ROOM_PUBLIC_URL` | The room's public address. Point your tunnel or proxy on the same machine at the port above |
-| `AGENT_ROOM_BIND`, `AGENT_ROOM_PORT` | Where the port opens (`127.0.0.1` and `8790`) |
+| `AGENT_ROOM_BIND`, `AGENT_ROOM_PORT` | Where the port opens (`127.0.0.1` and `8790`). Leave the address as it is, see below |
 | `AGENT_ROOM_TRUSTED_PROXIES` | The proxy's address as the room sees it. With a public address it is the machine itself (`172.29.87.1`) |
 | `AGENT_ROOM_STATE_FOLDER` | A folder of yours for the room's data, such as `/srv/agent-room`, instead of a Docker volume |
 | `AGENT_ROOM_UID`, `AGENT_ROOM_GID` | The user the room runs as (10998). An existing folder needs its owner's number here |
@@ -341,6 +341,9 @@ The room answers on `http://127.0.0.1:8790` and updates itself. Settings go in a
 
 After a change run `docker compose up -d --build`.
 
+- **Who may reach the port.** Leave the port on 127.0.0.1 and put a proxy on this machine in front of it. The room
+  believes a visitor's address only from the proxy named in `AGENT_ROOM_TRUSTED_PROXIES`. Docker can make visitors from
+  outside look like that proxy, so on a wider `AGENT_ROOM_BIND` anybody could claim any address.
 - **Updates.** Every 5 minutes the room looks for a new commit of main. It takes one only when the tests of exactly that
   commit are green, tries it on a copy of the databases first, waits until the AIs have finished their job (2 hours at
   most), and is then away for a few seconds. `docker compose logs room` says what happened.

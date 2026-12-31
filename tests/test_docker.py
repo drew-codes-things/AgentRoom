@@ -697,6 +697,13 @@ class ComposeFile(unittest.TestCase):
         for name in ("AGENT_ROOM_SITE", "AGENT_ROOM_SITE_NAME", "AGENT_ROOM_CONTACT", "AGENT_ROOM_SITE_NOTE"):
             self.assertEqual(self.room["environment"][name], "${" + name + ":-}")
 
+    def test_it_says_who_may_reach_the_port(self):
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
+            readme = f.read()
+        for text in (" ".join(self.compose["x-who-may-reach-the-port"].split()), " ".join(readme.split())):
+            self.assertIn("Leave the port on 127.0.0.1 and put a proxy on this machine in front of it", text)
+            self.assertIn("believes a visitor's address only from the proxy named in", text)
+
     def test_the_trusted_address_is_the_networks_own_gateway(self):
         network = self.compose["networks"]["room"]["ipam"]["config"][0]
         self.assertIn(":+" + network["gateway"] + "}", self.room["environment"]["AGENT_ROOM_TRUSTED_PROXIES"])
