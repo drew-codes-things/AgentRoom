@@ -94,6 +94,17 @@ class PagesInABrowser(RoomInBrowser):
         """, pages=PAGES)
         self.assertQuiet()
 
+    def test_the_dark_pages_stay_readable_on_a_light_device(self):
+        self.drive("""
+            check("this browser is set to light", matchMedia("(prefers-color-scheme: light)").matches);
+            for (const page of ["/admin", "/alpine", "/city"]) {
+              visit(page);
+              await until(page + " is there", () => room().location.pathname === page && frame.contentDocument.readyState === "complete");
+              const colour = name => room().getComputedStyle(frame.contentDocument.documentElement).getPropertyValue(name).trim();
+              check(page + " has light text on dark", colour("--ink") === "#e4e4e4" && colour("--bg") === "#09090a" && colour("--panel") === "#121314");
+            }
+        """)
+
     def test_the_maintenance_pages_open_with_an_empty_console(self):
         self.store.set("maintenance", "1")
         self.drive("""
