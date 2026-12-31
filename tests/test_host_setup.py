@@ -9,7 +9,9 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 from unittest import mock
+from urllib.parse import parse_qs, urlparse
 
 from livehub import LiveHub, hub
 
@@ -134,20 +136,27 @@ class Updates(unittest.TestCase):
 
 
 class OnlyGreenCommits(unittest.TestCase):
-    def update(self, *runs):
-        update, sha = load_autoupdate({}), "a" * 40
-        runs = [{"id": n, "head_sha": sha, "event": "push", "conclusion": result} for n, result in enumerate(runs)]
-        asked = []
+    def update(self, *results, branch="main", has_workflow=True, pushes=1, times=1, answers=404, **changes):
+        update, sha = load_autoupdate({"AGENT_ROOM_BRANCH": branch}), "a" * 40
+        runs = [{"id": n, "head_sha": sha, "event": "push", "conclusion": result, **changes} for n, result in enumerate(results)]
+        asked, self.log = [], io.StringIO()
 
         def get(url, timeout=30):
             asked.append(url)
             if "codeload" in url:
                 raise ConnectionError("this far and no further")
-            return json.dumps({"workflow_runs": runs} if "/runs?" in url else {"sha": sha}).encode()
+            if "/runs?" not in url:
+                return json.dumps({"sha": sha}).encode()
+            self.assertEqual(parse_qs(urlparse(url).query)["branch"], [branch])
+            if not has_workflow:
+                raise urllib.error.HTTPError(url, answers, "", {}, io.BytesIO())
+            return json.dumps({"workflow_runs": runs} if "head_sha=" in url else {"workflow_runs": [], "total_count": pushes}).encode()
 
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(update, "STATE", folder), \
-                mock.patch.object(update, "get", get), contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(ConnectionError):
-            update.main()
+                mock.patch.object(update, "get", get), contextlib.redirect_stdout(self.log):
+            for _ in range(times):
+                with contextlib.suppress(ConnectionError):
+                    update.main()
         return "codeload" in asked[-1]
 
     def test_a_commit_is_fetched_only_when_its_newest_tests_are_green(self):
@@ -156,6 +165,31 @@ class OnlyGreenCommits(unittest.TestCase):
         for runs in ((), (None,), ("failure",), ("cancelled",), ("success", "failure")):
             with self.subTest(runs=runs):
                 self.assertFalse(self.update(*runs))
+
+    def test_a_run_for_something_else_does_not_count(self):
+        for other in ({"event": "pull_request"}, {"head_sha": "b" * 40}):
+            with self.subTest(other=other):
+                self.assertFalse(self.update("success", **other))
+
+    def test_a_repository_without_tests_updates_as_before_and_says_so_once(self):
+        self.assertTrue(self.update(has_workflow=False, times=3))
+        self.assertEqual(self.log.getvalue().count("without waiting for tests"), 1)
+
+    def test_a_branch_whose_pushes_are_never_tested_updates_as_before(self):
+        self.assertTrue(self.update(branch="stable", pushes=0))
+        self.assertIn("no tests.yml runs for stable", self.log.getvalue())
+
+    def test_a_branch_with_tests_waits_for_green(self):
+        self.assertFalse(self.update("failure", branch="stable"))
+        self.assertFalse(self.update(branch="stable"))
+        self.assertTrue(self.update("success", branch="stable"))
+
+    def test_main_with_a_workflow_waits_even_before_its_first_run(self):
+        self.assertFalse(self.update(pushes=0))
+
+    def test_another_answer_than_not_found_is_no_permission(self):
+        with self.assertRaises(urllib.error.HTTPError):
+            self.update(has_workflow=False, answers=403)
 
 
 class InstallFiles(unittest.TestCase):

@@ -414,7 +414,8 @@ only need the URL and the viewer key.
 
 `deploy/autoupdate.py` with its service and timer keeps the hub on the newest commit of this repository. It is **not**
 switched on by the installer. It takes a commit only when its tests are green, backs up the running files first and puts
-them back if the new version does not start. Set `AGENT_ROOM_REPO` to follow another repository.
+them back if the new version does not start. Set `AGENT_ROOM_REPO` to follow another repository and `AGENT_ROOM_BRANCH`
+another branch. Where no `tests.yml` runs, it takes every new commit and says so once in the log.
 
 ### Maintenance
 

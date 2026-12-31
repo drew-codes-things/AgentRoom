@@ -6,7 +6,7 @@ downloads that commit, checks the Python compiles, backs up what's live, copies
 the hub files over, restarts the hub and checks it answers. If it doesn't, the
 backup goes back and the hub restarts on the old files.
 """
-import io, json, os, py_compile, shutil, subprocess, sys, tarfile, tempfile, time, urllib.request
+import io, json, os, py_compile, shutil, subprocess, sys, tarfile, tempfile, time, urllib.error, urllib.request
 
 REPO = os.environ.get("AGENT_ROOM_REPO", "drew-codes-things/AgentRoom")
 BRANCH = os.environ.get("AGENT_ROOM_BRANCH", "main")
@@ -23,8 +23,29 @@ def get(url, timeout=30):
         return r.read()
 
 
+def test_runs(query):
+    return json.loads(get(f"https://api.github.com/repos/{REPO}/actions/workflows/tests.yml/runs?branch={BRANCH}&{query}"))
+
+
+def is_tested():
+    try:
+        return test_runs("event=push&per_page=1")["total_count"] > 0 or BRANCH == "main"
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        raise
+
+
+def say_once_untested():
+    marker, place = os.path.join(STATE, "untested"), f"{REPO} {BRANCH}"
+    if os.path.exists(marker) and open(marker).read() == place:
+        return
+    log(f"no tests.yml runs for {BRANCH} of {REPO}: every new commit is taken without waiting for tests")
+    open(marker, "w").write(place)
+
+
 def tests_are_green(sha):
-    runs = json.loads(get(f"https://api.github.com/repos/{REPO}/actions/workflows/tests.yml/runs?head_sha={sha}&branch={BRANCH}"))
+    runs = test_runs(f"head_sha={sha}")
     runs = [r for r in runs["workflow_runs"] if r["head_sha"] == sha and r["event"] in ("push", "workflow_dispatch")]
     return bool(runs) and max(runs, key=lambda r: r["id"])["conclusion"] == "success"
 
@@ -62,7 +83,9 @@ def main():
     old = open(shafile).read().strip() if os.path.exists(shafile) else ""
     if sha == old:
         return
-    if not tests_are_green(sha):
+    if not is_tested():
+        say_once_untested()
+    elif not tests_are_green(sha):
         return log(f"new commit {sha[:7]}, but its tests are not green: staying on {old[:7] or 'what is here'}")
     log(f"new commit {sha[:7]} (was {old[:7] or 'none'})")
     with tempfile.TemporaryDirectory() as tmp:
