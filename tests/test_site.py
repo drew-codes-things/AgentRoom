@@ -116,6 +116,11 @@ class Pages(LiveHub):
         self.assertNotIn("<", note)
         self.assertEqual(unescape(note), SETTINGS["AGENT_ROOM_SITE_NOTE"])
 
+    def test_the_maintenance_banner_shows_the_name_as_text(self):
+        room = self.show(SETTINGS, maintenance="1")["/room"]
+        banner = re.search(r'<body><div role="status"[^>]*>(.*?)</div>', room).group(1)
+        self.assertEqual(banner, "ROOM &amp; &lt;B&gt;BOARD&lt;/B&gt; IS IN MAINTENANCE WHILE WE MOVE TO THE NEW PLATFORM")
+
     def test_cloudflare_is_named_only_with_a_public_address_and_a_site(self):
         for environment, public_url in ((SETTINGS, ""), ({}, "https://room.example.com")):
             self.assertNotIn("Cloudflare", self.show(environment, public_url)["/"])
