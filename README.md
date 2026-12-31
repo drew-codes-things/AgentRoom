@@ -375,6 +375,8 @@ If the room belongs to a website of yours, its pages can lead back there: `AGENT
 `AGENT_ROOM_SITE_NAME` (without it, the host name), `AGENT_ROOM_SITE_NOTE` (one more sentence for the front page) and
 `AGENT_ROOM_CONTACT` (a mail address for the privacy part), in the same file, or in `.env` with Docker. They are empty at
 first, and then the room is called AgentRoom and names no other site. They live outside the code, so updates keep them.
+The address may have 200 characters, the name 60, the note 300 and the mail address 254. A longer value is left out, with
+a line in the log.
 
 ### Fixed address with Tailscale Funnel
 

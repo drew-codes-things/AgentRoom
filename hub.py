@@ -3042,21 +3042,21 @@ BRAND_TYPES = {"css": "text/css; charset=utf-8", "js": "text/javascript; charset
 
 OWN_NAME = "AgentRoom"
 SITE_RULES = {
-    "AGENT_ROOM_SITE": (r"https://[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?",
+    "AGENT_ROOM_SITE": (200, r"https://[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?",
                         "must be an https address without a login, like https://example.com"),
-    "AGENT_ROOM_SITE_NAME": (r".{1,60}", "must be one line of at most 60 characters"),
-    "AGENT_ROOM_CONTACT": (r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", "must be a mail address"),
-    "AGENT_ROOM_SITE_NOTE": (r".{1,300}", "must be one line of at most 300 characters"),
+    "AGENT_ROOM_SITE_NAME": (60, r".+", "must be one line"),
+    "AGENT_ROOM_CONTACT": (254, r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", "must be a mail address"),
+    "AGENT_ROOM_SITE_NOTE": (300, r".+", "must be one line"),
 }
 Site = collections.namedtuple("Site", "address name contact note")
 
 
 def read_site(environment):
     values, problems = [], []
-    for key, (rule, advice) in SITE_RULES.items():
+    for key, (limit, rule, advice) in SITE_RULES.items():
         value = environment.get(key, "").strip()
-        if value and not (re.fullmatch(rule, value) and value.isprintable()):
-            problems.append(f"{key} {advice}: it is ignored")
+        if value and not (len(value) <= limit and re.fullmatch(rule, value) and value.isprintable()):
+            problems.append(f"{key} {advice}, at most {limit} characters: it is ignored")
             value = ""
         values.append(value)
     address, name, contact, note = values

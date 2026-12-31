@@ -40,6 +40,23 @@ class Settings(unittest.TestCase):
                     if key != "AGENT_ROOM_SITE_NAME":
                         self.assertEqual(found[position], "")
 
+    def test_a_value_may_be_as_long_as_its_limit_and_no_longer(self):
+        address, contact = "https://site.example/", "@site.example"
+        longest = {"AGENT_ROOM_SITE": (address + "a" * (200 - len(address)), 200),
+                   "AGENT_ROOM_SITE_NAME": ("x" * 60, 60),
+                   "AGENT_ROOM_CONTACT": ("a" * (254 - len(contact)) + contact, 254),
+                   "AGENT_ROOM_SITE_NOTE": ("x" * 300, 300)}
+        for key, (value, limit) in longest.items():
+            with self.subTest(key=key):
+                found, problems = site(**{key: value})
+                self.assertIn(value, found)
+                self.assertEqual(problems, [])
+                too_long = "a" + value if key == "AGENT_ROOM_CONTACT" else value + "a"
+                found, problems = site(**{key: too_long})
+                self.assertNotIn(too_long, found)
+                self.assertTrue(problems[0].startswith(key + " must be "))
+                self.assertIn(f"at most {limit} characters", problems[0])
+
     def test_a_name_without_a_site_is_not_used(self):
         found, problems = site(AGENT_ROOM_SITE="")
         self.assertEqual(found, ("", "", "help@site.example", ""))

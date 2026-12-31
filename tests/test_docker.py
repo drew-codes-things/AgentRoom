@@ -129,6 +129,12 @@ s.Supervisor.wait_for_a_quiet_moment = waits
         self.until_logged("AGENT_ROOM_SITE must be an https address")
         self.assertNotIn("site.example", self.get("/"))
 
+    def test_a_setting_that_is_too_long_is_logged_and_the_room_starts(self):
+        self.start(AGENT_ROOM_UPDATES="off", AGENT_ROOM_CONTACT="a" * 300 + "@site.example")
+        self.until_up()
+        self.until_logged("AGENT_ROOM_CONTACT must be a mail address, at most 254 characters: it is ignored")
+        self.assertNotIn("@site.example", self.get("/"))
+
     def test_a_rebuilt_image_brings_its_own_version(self):
         self.start()
         self.until_up()
